@@ -262,4 +262,30 @@ TEST(CMPConnectionTests, RejectedLockCompletesAndDoesNotCreateALease) {
     EXPECT_EQ(bus.pcrByNode_[2], 0x81058000u);
 }
 
+TEST(CMPConnectionTests, DisconnectPreservesBroadcastBitAssertedDuringActiveLease) {
+    CMPBus bus;
+    bus.mprValue = 0x3fffff01U; // S100, broadcast ch 63, one plug
+    bus.routeSpeed = FwSpeed::S100;
+    bus.pcrByNode_[2] = 0x8000007aU; // online, free, payload 0x7a (DV)
+    CMPClient cmp(bus, bus, bus.routes);
+    const auto device = Device(bus.routes, 0xA, 2);
+
+    CMPStatus connectStatus = CMPStatus::Failed;
+    cmp.ConnectOPCR(device, 0, 0, [&connectStatus](CMPStatus result) { connectStatus = result; });
+    ASSERT_EQ(connectStatus, CMPStatus::Success);
+    ASSERT_EQ(bus.pcrByNode_[2], 0x8100007aU);
+
+    // Simulate camcorder firmware asserting broadcast=1 during playback
+    // (observed on Sony DCR-VX2000: oPCR[0] becomes 0xc100007a).
+    bus.pcrByNode_[2] = 0xc100007aU;
+
+    CMPStatus disconnectStatus = CMPStatus::Failed;
+    cmp.DisconnectOPCR(device, 0, [&disconnectStatus](CMPStatus result) {
+        disconnectStatus = result;
+    });
+    EXPECT_EQ(disconnectStatus, CMPStatus::Success);
+    EXPECT_EQ(bus.lockCount, 2U);
+    EXPECT_EQ(bus.pcrByNode_[2], 0xc000007aU); // p2p 1->0, broadcast bit preserved
+}
+
 } // namespace

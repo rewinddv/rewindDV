@@ -839,6 +839,30 @@ int main(int argc, char**) {
         assert(f.bus.reads == reads && f.bus.LockCount() == locks && f.bus.WriteCount() == writes);
     }
     {
+        // Managed P2P disconnect must preserve a device-asserted broadcast bit
+        // (observed on Sony DCR-VX2000: oPCR[0] becomes 0xc100007a while
+        // playing) instead of failing disconnect and quarantining the driver.
+        Fixture f;
+        f.ManagedActive();
+        f.hardware->SetTestRegister(
+            static_cast<Register32>(DMAContextHelpers::IsoRcvContextControlSet(0)), 0);
+        assert(f.service.Stop(10, f.session.epoch) == kIOReturnSuccess);
+        assert(f.Status().state == uint32_t(RX::State::CleanupPending));
+        f.bus.Complete(0xc100007a); // online + broadcast=1 + p2p=1 + ch=0 + payload=0x7a
+        assert(f.bus.LockCount() == 4);
+        assert(DecodeBigEndianQuadlet(std::span<const uint8_t>(f.bus.LastLockOperand()).subspan(0, 4)) == 0xc100007a);
+        assert(DecodeBigEndianQuadlet(std::span<const uint8_t>(f.bus.LastLockOperand()).subspan(4, 4)) == 0xc000007a);
+        f.bus.Complete(4915 - 2480); // IRM bandwidth release read
+        f.bus.Complete(0x00000000);  // IRM channel 0 release read
+        assert(f.Status().state == uint32_t(RX::State::Stopped));
+        assert(f.quarantineCalls == 0 && f.bus.pending.empty() && f.bus.LockCount() == 6);
+        assert(f.service.ReleaseOwner(10) == kIOReturnSuccess);
+        // Subsequent receive session can start cleanly without driver lockout.
+        assert(f.Start() == kIOReturnSuccess);
+        assert(f.service.Stop(10, f.session.epoch) == kIOReturnSuccess);
+        assert(f.service.ReleaseOwner(10) == kIOReturnSuccess);
+    }
+    {
         auto* f = new Fixture; // deliberate retained quarantine graph
         f->Active();
         f->hardware->SetTestRegister(static_cast<Register32>(DMAContextHelpers::IsoRcvContextControlSet(0)),
