@@ -432,10 +432,12 @@ void CMPClient::AttemptDisconnect(const LeaseKey& key, const Lease& lease, uint8
             CompleteDisconnect(key, CMPStatus::Failed, std::move(callback));
             return;
         }
-        // Never decrement a PCR unless it still describes the exclusive lease
-        // that this client established in this generation.
-        if (PCRBits::GetP2P(current) != 1 || PCRBits::GetChannel(current) != lease.channel ||
-            (current & PCRBits::kBcastMask) != 0) {
+        // Never decrement a PCR unless it still describes the exclusive P2P
+        // lease that this client established in this generation. Preserve any
+        // broadcast bit the device asserted while streaming (e.g. Sony
+        // DCR-VX2000 sets oPCR[0] broadcast=1 during playback -> 0xc100007a);
+        // IEC 61883-1 P2P break only decrements p2p_connection_counter.
+        if (PCRBits::GetP2P(current) != 1 || PCRBits::GetChannel(current) != lease.channel) {
             CompleteDisconnect(key, CMPStatus::Failed, std::move(callback));
             return;
         }
