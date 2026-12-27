@@ -217,6 +217,7 @@ actor DriverBridge {
   }
   func endLiveReceive() -> LivePreservedFrame? { nil }
   func completedReceiveStatistics() -> LiveReceiveBatch? { nil }
+  func checkpointInterruptedReceive() async {}
   func receiveRequiresLockout() -> Bool { false }
 }
 #endif

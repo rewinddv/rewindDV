@@ -598,6 +598,13 @@ actor DriverBridge {
 
   func receiveRequiresLockout() -> Bool { permanentlyLockedOut }
 
+  // Called after the monitor has surfaced the physical STOP warning. No
+  // selector may be retried while checkpointing a locked receive session.
+  func checkpointInterruptedReceive() async {
+    guard permanentlyLockedOut, liveStopIssued else { return }
+    await liveFlight?.checkpointAfterCleanupFailure()
+  }
+
   func receivedMediaFormats() -> ReceiveMediaFormatEvidence { liveMediaFormats }
 
   func livePersistenceHealth() -> LivePersistenceHealth {

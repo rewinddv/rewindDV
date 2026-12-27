@@ -1,7 +1,10 @@
 # Full signed release workflow
 
-Beta 0.1.24 builds App214 and Driver205 together. Use the full archive workflow in
-[Developer ID signing](Foundation/Docs/DeveloperIDSigning.md). Verify the system
+Beta 0.1.25 signs App215 and the normal CLI. It retains the complete signed
+Driver205 bundle from [0.1.24 source](https://github.com/rewinddv/rewindDV/tree/a301fcc63a76e98689c7d33e4baf11a09f47c36a).
+Use the app-only build with the matching driver receipt. The original driver
+version remains 0.1.24. Never rebuild or re-sign it for this reservation.
+Verify the system
 toolchain with `xcode-select -p` and `xcodebuild -version` before release checks.
 `Foundation/Config/ProductIdentity.json` defines the version, channel and independent
 component builds. Reuse a signed driver only when an explicit reuse reservation

@@ -24,6 +24,9 @@ enum DriverBridgeError: Error { case receiptUnavailable(String) }
     try await optionalTransportDiagnosticsYieldUnderPressure()
     try await rawFailureNeverAdvancesOrRetries()
     try await failedSyncPreservesCheckpoint()
+    try await interruptedCheckpoint()
+    try await interruptedCheckpoint(failSync: true)
+    try await interruptedCheckpoint(failDiagnostic: true)
     print("LIVE_RECEIVE_WRITER_ORDER_DURABILITY_PRESSURE_AND_FAULTS_PASS")
   }
 
@@ -245,6 +248,45 @@ enum DriverBridgeError: Error { case receiptUnavailable(String) }
     precondition(raw.count == 8 + 128 * (64 + 512))
     do { try await flight.finish("must not succeed"); preconditionFailure("sync failure falsely finalized") } catch {}
     print("WRITTEN_BUT_UNDURABLE_TAIL_NO_ACK_NO_RETRY_PASS")
+  }
+
+  private static func interruptedCheckpoint(failSync: Bool = false, failDiagnostic: Bool = false) async throws {
+    let parent = URL(fileURLWithPath: NSTemporaryDirectory()).appendingPathComponent("interrupted-\(UUID().uuidString)")
+    defer { try? FileManager.default.removeItem(at: parent) }
+    let flight = try LiveReceiveFlight(route: Data(count: 48), destinationParent: parent,
+      faults: DurableWriterFaults(rawDelayNanoseconds: 80_000_000,
+        diagnosticDelayNanoseconds: 25_000_000, failRawSyncNumber: failSync ? 2 : nil, failDiagnosticWriteNumber: failDiagnostic ? 2 : nil))
+    precondition(flight.enqueue([record(1)]))
+    while flight.progress().durableThrough == 0 {
+      precondition(flight.progress().failure == nil)
+      try await Task.sleep(for: .milliseconds(2))
+    }
+    precondition(flight.enqueue([record(2)]))
+    flight.event("receive_cleanup_failed", message: "synthetic cleanup failure")
+    let job = Task { await flight.checkpointAfterCleanupFailure() }
+    job.cancel()
+    await job.value
+    let expected = failSync ? 1 : 2
+    let progress = flight.progress()
+    precondition(progress.durableThrough == UInt64(expected) && (progress.failure != nil) == failSync)
+    precondition(!flight.enqueue([record(3)]))
+    let raw = try Data(contentsOf: flight.directory.appendingPathComponent("receive.records.raw"))
+    let journal = try Data(contentsOf: flight.directory.appendingPathComponent("flight.ndjson"))
+    let events = try journal.split(separator: 10).map {
+      try JSONSerialization.jsonObject(with: Data($0)) as! [String: Any]
+    }
+    let names = events.compactMap { $0["event"] as? String }
+    precondition(names.contains("receive_cleanup_failed"))
+    precondition(!names.contains("receive_closed") && !names.contains("receive_final_status"))
+    precondition((flight.diagnosticFailure != nil) == failDiagnostic)
+    if !failDiagnostic {
+      let bytes = expected * (64 + 512)
+      let hash = SHA256.hash(data: raw.dropFirst(8).prefix(bytes)).map { String(format: "%02x", $0) }.joined()
+      precondition(names.last == "receive_incomplete_prefix")
+      precondition(events.last?["recordBytes"] as? Int == bytes)
+      precondition(events.last?["recordSHA256"] as? String == hash)
+    }
+    print("INTERRUPTED_PREFIX_CHECKPOINT_PASS syncFailure=\(failSync) diagnosticFailure=\(failDiagnostic)")
   }
 
   private static func record(_ value: Int, payloadSize: Int = 512) -> LiveReceiveRecord {

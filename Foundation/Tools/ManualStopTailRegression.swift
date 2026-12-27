@@ -87,6 +87,11 @@ actor DriverBridge {
     return .init(status: LiveReceiveStatus(state: finalState ?? terminalState), frames: [], drained: true,
       rejectedPackets: 0, assembledFrames: 42, discontinuities: 0, incompleteFrames: 0)
   }
+  private(set) var checkpointStarted = false
+  func checkpointInterruptedReceive() async {
+    checkpointStarted = true
+    try? await Task.sleep(for: .milliseconds(150))
+  }
   func receiveRequiresLockout() -> Bool { failReceive }
 }
 
@@ -110,7 +115,9 @@ actor DriverBridge {
         terminalOnlyDuringDrain: (11...12).contains(scenario), finalState: scenario >= 13 ? 2 : nil)
       let live = LiveMonitorModel(muteAudio: true)
       var playCallbacks = 0, confirmedStops = 0
-      live.start(bridge: bridge, deck: deck, expectedRoute: route, onReceiving: { playCallbacks += 1 })
+      live.start(bridge: bridge, deck: deck,
+        ingestParent: scenario == 8 ? FileManager.default.temporaryDirectory : nil,
+        expectedRoute: route, onReceiving: { playCallbacks += 1 })
       if scenario >= 9 {
         let deadline = ContinuousClock.now.advanced(by: .seconds(5))
         if (11...12).contains(scenario) {
@@ -138,6 +145,11 @@ actor DriverBridge {
       }
       if scenario == 8 {
         let deadline = ContinuousClock.now.advanced(by: .seconds(5))
+        while !(await bridge.checkpointStarted) {
+          precondition(ContinuousClock.now < deadline)
+          try await Task.sleep(for: .milliseconds(5))
+        }
+        precondition(live.busy && live.lockedOut && live.tapeStopFeedback.contains("MANUAL STOP REQUIRED"))
         while live.active || live.busy {
           precondition(ContinuousClock.now < deadline)
           try await Task.sleep(for: .milliseconds(10))
@@ -146,6 +158,8 @@ actor DriverBridge {
         precondition(live.tapeStopFeedback.contains("MANUAL STOP REQUIRED"))
         let submissions = await bridge.stopSubmissions
         precondition(submissions == 0, "A persistence fault must not replay or guess a route for STOP")
+        precondition(live.ingestDetail.contains("Analysis & Recovery → Interrupted-flight recovery"))
+        precondition(live.ingestDetail.contains("receive.records.raw and flight.ndjson"))
         print("RECEIVE_FAULT_PHYSICAL_STOP_WARNING_NO_REPLAY_PASS")
         continue
       }

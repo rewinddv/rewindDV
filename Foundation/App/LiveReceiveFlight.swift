@@ -179,6 +179,19 @@ final class LiveReceiveFlight: @unchecked Sendable {
     return diagnosticFailureValue
   }
 
+  /// Cleanup failed. Preserve the immediate observation, then checkpoint only
+  /// bytes already accepted by this writer that reached a successful sync.
+  /// This cannot drain the ring, acknowledge records or close the acquisition.
+  func checkpointAfterCleanupFailure() async {
+    let writer = await joinRaw()
+    await joinDiagnostics()
+    guard diagnosticFailure == nil else { return }
+    event("receive_incomplete_prefix", message: writer.failure == nil
+      ? "Receive cleanup unconfirmed. Only the synchronized prefix is eligible for recovery."
+      : "Receive cleanup and raw persistence uncertain. Exclude any unsynchronized tail.")
+    await joinDiagnostics()
+  }
+
   func finish(_ message: String) async throws {
     let rawProgress = await joinRaw()
     guard rawProgress.failure == nil, rawProgress.idle else {

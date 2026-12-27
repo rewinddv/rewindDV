@@ -422,7 +422,13 @@ struct LiveReceiveBatch: Sendable {
         else if receiverStopObligationRoute != expectedRoute { receiverStopObligationRoute = nil }
         receiverFailedWithoutTapeStopProof = true
         tapeStopNeedsAttention = true
-        tapeStopFeedback = "MANUAL STOP REQUIRED if the tape is moving. Receive failed or persistence is uncertain; receiver shutdown does not stop the tape. Use the deck's physical STOP. Preserve the raw flight for interrupted-flight recovery in Archives."
+        tapeStopFeedback = "MANUAL STOP REQUIRED if the tape is moving. Receive failed or persistence is uncertain; receiver shutdown does not stop the tape. Use the deck's physical STOP. Keep the entire capture folder for Analysis & Recovery → Interrupted-flight recovery."
+      }
+      if lockedOut {
+        await bridge.checkpointInterruptedReceive()
+        if let failure = await bridge.livePersistenceHealth().diagnosticFailure {
+          diagnosticWarning = "Recovery checkpoint uncertain. Preserve the original capture folder. " + failure
+        }
       }
       await preview.end(retainingImage: true, finalFrame: finalFrame)
       active = false
@@ -501,7 +507,9 @@ struct LiveReceiveBatch: Sendable {
           verificationETASeconds = nil
           ingestDetail = "Ingest incomplete: \(error.localizedDescription). Raw evidence retained."
         }
-      } else if ingestRequested { ingestDetail = "Ingest incomplete — receive failure; raw evidence retained" }
+      } else if ingestRequested {
+        ingestDetail = "Capture incomplete. Keep the entire capture folder. Once the tape, capture and monitoring have stopped, use Analysis & Recovery → Interrupted-flight recovery. Choose the folder containing receive.records.raw and flight.ndjson. Only verified data can be recovered."
+      }
       busy = false
       task = nil
     }

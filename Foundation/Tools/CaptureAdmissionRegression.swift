@@ -83,6 +83,7 @@ actor DriverBridge {
   func recordMonitorDiagnostics(_ message: String) { diagnosticWrites += 1 }
   func receivedMediaFormats() -> ReceiveMediaFormatEvidence { .init() }
   func livePersistenceHealth() -> LivePersistenceHealth { .init() }
+  func checkpointInterruptedReceive() async {}
   func receiveRequiresLockout() -> Bool { permanentlyLockedOut }
   func inspectDevice(_ deck: DiscoveredDeck, transportOnly: Bool = false,
     expectedRoute: FoundationRoute?, passiveTransport: Bool = false) async throws -> DeviceInspectionReport {

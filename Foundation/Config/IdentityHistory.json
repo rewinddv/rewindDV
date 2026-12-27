@@ -239,6 +239,13 @@
       "app_build": 213,
       "driver_build": 204,
       "meaning": "Published Beta 0.1.23 used signed App213 and Driver204. Its bounded Sony capture observations apply only to that retained distribution."
+    },
+    {
+      "product_version": "0.1.24",
+      "channel": "beta",
+      "app_build": 214,
+      "driver_build": 205,
+      "meaning": "Reserved public development source. App214 was superseded before publication as a download. Signed Driver205 is retained by the app-only successor."
     }
   ]
 }
