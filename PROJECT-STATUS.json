@@ -1,12 +1,12 @@
 {
   "schema_version": 1,
   "development": {
-    "application_version": "0.1.24",
+    "application_version": "0.1.25",
     "driver_build": 205,
-    "source_revision": "a301fcc63a76e98689c7d33e4baf11a09f47c36a",
-    "state": "Beta 0.1.24 is a development source snapshot. App214 and Driver205 have offline software checks only. The signed download remains Beta 0.1.23 with App213 and Driver204.",
-    "updated_utc": "2026-12-27T19:08:45.967592+00:00",
-    "application_build": 214,
+    "source_revision": "c28df10b55eda6d262ed5caa96eba0928e8c40c0",
+    "state": "Beta 0.1.25 development pairs App215 with the signed Driver205 from 0.1.24. Physical capture and driver activation remain unqualified for this combination.",
+    "updated_utc": "2026-12-27T19:23:07.099245+00:00",
+    "application_build": 215,
     "release_channel": "beta"
   },
   "public_release": {
@@ -53,8 +53,8 @@
     "signed_app_ui": "Bounded App213 physical qualification confirmed normal readiness, capture STOP/finalization, CLI reentry and playback of the resulting saved files. The complete offline inspector, resizing and repeated file chooser interaction matrix is not newly claimed by this release pass.",
     "historical_b190_startup": "stable final generation before capture; no reset observed during these bounded captures; broader startup/reset coverage remains open",
     "m1_preview": "App189 inspector layout correction and bounded paced offline replay passed on the earlier M1 setup. Physical live-preview retest outstanding. App189 chooser visibility over Screen Sharing unresolved; MacBook Air unavailable for local comparison. Neither result qualifies rebuilt App190/Driver193.",
-    "development": "App214 and Driver205 change DV and HDV analysis, capture evidence checks, receive handling and monitoring. Physical capture, hardware compatibility and signed distribution remain unqualified for this source snapshot.",
-    "software_validation": "Beta 0.1.24 development passed 597 Swift Testing cases and 14 XCTest cases. Offline receive, storage and interrupt diagnostics passed. The signed Beta 0.1.23 release retains its original validation record.",
+    "development": "App215 preserves a synchronized checkpoint when receive cleanup fails and the journal remains writable. This supports offline recovery without declaring the capture complete. Driver205 keeps its original version 0.1.24.",
+    "software_validation": "Beta 0.1.25 passed 597 Swift Testing cases and 14 XCTest cases. Synthetic PAL and NTSC interrupted captures recovered the synchronized frames byte for byte and excluded a failed write tail. Earlier physical observations apply only to the specified builds.",
     "platform_requirements": "Apple silicon only. macOS 26 Tahoe or macOS 27 Golden Gate is required. Older macOS versions and Intel Macs are unsupported; later macOS releases are not currently supported or qualified.",
     "supported_macos": [
       "macOS 26 Tahoe",

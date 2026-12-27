@@ -1,4 +1,17 @@
-# Beta 0.1.12 validation
+# Beta 0.1.25 software validation
+
+App215 retains signed Driver205 from the Beta 0.1.24 source. The package suite passed
+597 Swift Testing cases and 14 XCTest cases. The release and status tools passed
+76 tests. Host-side storage, admission and manual STOP regressions passed.
+
+Synthetic PAL and NTSC recordings with two frames recovered both frames byte
+for byte after a delayed write. A simulated failure to synchronize the second
+write recovered only the first frame and excluded the remaining record bytes.
+The monitor displayed its STOP warning before completing the interrupted save.
+These tests do not qualify actual FireWire cleanup, device activation, capture
+continuity or physical compatibility.
+
+# Historical Beta 0.1.12 validation
 
 Reviewed public source passes 562 Swift Testing cases (127 control, 98 monitor, 337 archive) and 14 XCTest cases. Release tooling passes 44 regressions, status tooling 14, signed-distribution tooling 13, identity tooling 12 and retained-driver tooling three. These are software tests, separate from physical acquisition.
 

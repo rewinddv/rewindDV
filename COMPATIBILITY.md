@@ -7,7 +7,7 @@ Apple silicon only. macOS 26 Tahoe or macOS 27 Golden Gate is required. Older ma
 Runtime observations on macOS 26.6.2 and 27.0.1 are bounded to the recorded builds and workflows. These requirements do not imply universal deck or adapter qualification.
 
 <!-- project-status:start -->
-**Current development:** rewindDV 0.1.24 (Beta). App build 214; driver build 205. [Reviewed public source](https://github.com/rewinddv/rewindDV/tree/a301fcc63a76e98689c7d33e4baf11a09f47c36a).
+**Current development:** rewindDV 0.1.25 (Beta). App build 215; driver build 205. [Reviewed public source](https://github.com/rewinddv/rewindDV/tree/c28df10b55eda6d262ed5caa96eba0928e8c40c0).
 
 **Latest public download:** [Beta 0.1.23 / Driver B204](https://github.com/rewinddv/rewindDV/releases/tag/beta-0.1.23) — engineering prerelease, Developer ID-signed and notarized. App build 213 includes the matching driver. Use normal macOS approval; no SIP change is required. Offline playback, Surgery and inspection require no driver activation. Hardware qualification remains bounded.
 
@@ -23,9 +23,15 @@ The capture and playback inspectors show every observed pack using a classifier/
 Historical PAL captures, a completed whole-tape NTSC workflow and later reconnect/reread/idle observations retain their actual tested-build scope. The exact App213/Driver204 binaries in Beta 0.1.23 have bounded Sony STOP, capture reentry, finalized capture and saved-playback evidence. Watchdog recoveries, CIP discontinuities, incomplete frames and unexplained startup delay remain recorded; pristine continuity and endurance are not qualified.
 
 
+## Beta 0.1.25 — App215 / retained Driver205
+
+The new checkpoint and recovery tests use simulated transport and storage
+faults. No physical tape, driver activation, long capture or end-of-tape
+cleanup has been qualified on this combination.
+
 ## Beta 0.1.23 — bounded App213 / Driver204 qualification
 
-**EMPIRICAL_EVIDENCE — retained Sony MiniDV qualification, reviewed 2026-10-12.** The exact signed App213 and Driver204 executables included in this release passed two short PLAY/STOP monitor cycles, a 15-second GUI capture and a second short CLI-initiated capture on the tested setup. Both captures finalized and opened in playback; the app returned to ready state without post-STOP lockout. No reported command timeout or reset storm was observed in this bounded session.
+**EMPIRICAL_EVIDENCE — retained Sony MiniDV qualification, reviewed 2026-10-12.** The exact signed App213 and Driver204 executables shipped in Beta 0.1.23 passed two short PLAY/STOP monitor cycles, a 15-second GUI capture and a second short CLI-initiated capture on the tested setup. Both captures finalized and opened in playback; the app returned to ready state without post-STOP lockout. No reported command timeout or reset storm was observed in this bounded session.
 
 The session recorded 19 watchdog receive recoveries, one routed command-reply recovery and two startup bus resets. Each capture reported two CIP discontinuities and one incomplete frame. The known dropped-packet counter reported zero, which does not prove complete continuity. Their exact cause is not established; capture continuity remains unresolved. Driver process start was delayed by approximately two minutes after boot, followed by comparatively quick Sony discovery; the cause of that delay remains unknown.
 

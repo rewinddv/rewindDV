@@ -1,6 +1,6 @@
 {
   "schema_version": 1,
-  "source_revision": "a301fcc63a76e98689c7d33e4baf11a09f47c36a",
+  "source_revision": "c28df10b55eda6d262ed5caa96eba0928e8c40c0",
   "files": [
     {
       "path": "ACKNOWLEDGMENTS.md",
@@ -4091,8 +4091,8 @@
     {
       "path": "Foundation/App/DriverBridge.swift",
       "mode": "100644",
-      "git_blob": "f2fa314b1b25e54ea336d4708fbcd1cf3d802e2a",
-      "sha256": "97215a10441ea0efaefdeb43de876c6a5a0ab5c094bda17227fe1e4ba91448e0"
+      "git_blob": "671e12bb71b30f776b3e4f7996c759e2556fd8ae",
+      "sha256": "b0907777a2c3313eac498e94ff09954edd0e148851f0801b13c83c8363804834"
     },
     {
       "path": "Foundation/App/DriverReadiness.swift",
@@ -4151,8 +4151,8 @@
     {
       "path": "Foundation/App/LiveMonitorModel.swift",
       "mode": "100644",
-      "git_blob": "b30e6a888a32fa825017f3de93c8adbfa0b2c54d",
-      "sha256": "23fa9299054b2ff0190afc531f362548ca5ca965f08e9d16cb654b54c725f42a"
+      "git_blob": "257ab7356229f4a918175c7a789cd9ace7159b61",
+      "sha256": "02836b1d8fb815be96c19922ac3df9ab6405a17d131995a0096744d8f3a832a8"
     },
     {
       "path": "Foundation/App/LiveReceiveAtomics.c",
@@ -4169,8 +4169,8 @@
     {
       "path": "Foundation/App/LiveReceiveFlight.swift",
       "mode": "100644",
-      "git_blob": "1ffa85ad8d4385b6e1f42f374dbfba2dde28754d",
-      "sha256": "8121afd7eca4cee05dd90fac72c83891d91b63911d025e36e7d689f6c87a6ed0"
+      "git_blob": "c8a7ebb1ccce877df4daeca2b0ee7a3b784dd6d7",
+      "sha256": "1d6855e2b3a88a56a6bb217fd30b6372674cf311257627a613c717f1c3f9de3c"
     },
     {
       "path": "Foundation/App/LiveReceivePump.swift",
@@ -4379,8 +4379,8 @@
     {
       "path": "Foundation/Config/AlphaVersion.txt",
       "mode": "100644",
-      "git_blob": "5a48b6be2afb3d5511388c8f0da2eb4f0479f21c",
-      "sha256": "4a4f652678a28b9c8a2d3d89b6b865c84e328fdcb3e27c297c711c7e723073ed"
+      "git_blob": "0e7400f186e278665f03c8c207bf0db7f5efba2e",
+      "sha256": "19408c72bbb91a1f1e134b12c4366af698302c129d3a789800be552c92e77dc7"
     },
     {
       "path": "Foundation/Config/App.entitlements",
@@ -4427,8 +4427,8 @@
     {
       "path": "Foundation/Config/IdentityHistory.json",
       "mode": "100644",
-      "git_blob": "3da2260408a20135d9e7a080cb506cb88218f1ab",
-      "sha256": "2c4711a5236951bb1bcfede7156871a33f2a64c9c02bed62181943441f635ffc"
+      "git_blob": "2e15cd349edc98ed99e2c6afc861a35787cc6cd7",
+      "sha256": "d28712bc87f6d24b7d88d94b1c9c2b1f8d5f631632eba8d047e984140ef8c52e"
     },
     {
       "path": "Foundation/Config/OfflineApp.entitlements",
@@ -4445,14 +4445,14 @@
     {
       "path": "Foundation/Config/ProductIdentity.json",
       "mode": "100644",
-      "git_blob": "e8fe96dc270247713cc4cedac473a067dc47ea02",
-      "sha256": "54e4c7f5f8222ab58f839df50eccb59233c8cb44a7fd1c2e8e7ddbc25b1fbbaf"
+      "git_blob": "f418a2a6a65d5a8bd22f10544aa2ed279182ec96",
+      "sha256": "22c8e647cd774f046e3b4ea26d114b626e0ee6ed8fd4797a357f8f0a99bb7e71"
     },
     {
       "path": "Foundation/Config/ProductIdentity.xcconfig",
       "mode": "100644",
-      "git_blob": "44963a44480d66eb4fc7d60b5fec0f0aab41086c",
-      "sha256": "ba8204d604b7966ef6763d8d0bab01022d04f1a883b85316878876030a1f6ffb"
+      "git_blob": "67df1d51b044840a5aa563c8ebe7de6d0e3a60e3",
+      "sha256": "7da8e390a7f9f42282e0b578ca5b3925ae0401d52eb6441757b63ea4d692fd8c"
     },
     {
       "path": "Foundation/DEVELOPMENT.md",
@@ -5189,8 +5189,8 @@
     {
       "path": "Foundation/Sources/RewindDVMonitorCore/ProductIdentity.swift",
       "mode": "100644",
-      "git_blob": "fa4ef3c0e8ff68a17c9dbef03996c1b822730ad6",
-      "sha256": "403a718d63d490d849ed801fa71acf63a0a79b0895ae0fc31b2ae5b53dfbb22c"
+      "git_blob": "0ccdfb445dbe443795568a411220d25bff8d9ad1",
+      "sha256": "6e25e381a7e54a645bd3c881284682868ec55acd078a80fd006ea65a1fcf93ec"
     },
     {
       "path": "Foundation/Sources/RewindDVMonitorCore/ReceiveMediaFormatEvidence.swift",
@@ -5621,8 +5621,8 @@
     {
       "path": "Foundation/Tests/RewindDVMonitorCoreTests/ProductIdentityTests.swift",
       "mode": "100644",
-      "git_blob": "a79fd7d38128e6a3cfec61e14fc3453f1f4c84b7",
-      "sha256": "c43236349f99b1bf5f41c3b7b647083b236820ab1d0fd6da77cb398e655074e4"
+      "git_blob": "42e4f4ce28176f06d58058a76ac6325a52f70e41",
+      "sha256": "52fdfd829ed96777c84455cb7a1d00142d6018c9407efe4e26145f62fe2b863d"
     },
     {
       "path": "Foundation/Tests/RewindDVMonitorCoreTests/ReceiveMediaFormatEvidenceTests.swift",
@@ -5675,8 +5675,8 @@
     {
       "path": "Foundation/Tools/CaptureAdmissionRegression.swift",
       "mode": "100644",
-      "git_blob": "c7874f4b0a64b0a41413ed0484bbeb21cdf40e1d",
-      "sha256": "1183e48762f001e01508631a2e77716795924baac73305d55f9d060cfa251862"
+      "git_blob": "0b52584ad3671fb654cebeaf35bde2879314560b",
+      "sha256": "9e35afe7f4fb886d078c935ed997c016becfced40d6f2573f3319552d7115975"
     },
     {
       "path": "Foundation/Tools/DVAuditInput.swift",
@@ -5825,8 +5825,8 @@
     {
       "path": "Foundation/Tools/LiveReceiveWriterRegression.swift",
       "mode": "100644",
-      "git_blob": "2f3b6097b6eaf7394c9b7a0c6361d24a0ec7304e",
-      "sha256": "3da73f6ddb9b237df24df5f24540e9682a1799f7a96c04e2d0015e855c0e9d50"
+      "git_blob": "ddb2c6411c35b7c769b20e83628ccf2abdb25073",
+      "sha256": "82bcd273cf64cd1460138190279995b018adadcedb22cfd84ae5fc739db711c2"
     },
     {
       "path": "Foundation/Tools/LiveWorkspacePerformanceRegression.swift",
@@ -5837,8 +5837,8 @@
     {
       "path": "Foundation/Tools/ManualStopTailRegression.swift",
       "mode": "100644",
-      "git_blob": "b7cf149727b2fcf7fc36d49a531f33514fe1a580",
-      "sha256": "09f560025d3ca95ff5124740134b03c38c0103d3f38e7fdd726658616d5004ef"
+      "git_blob": "330260afcac8197ea28cb2261979b16698d05c89",
+      "sha256": "62f72d5bf1ec1724c44595ae874580bcfaecf869119a245d186e17f9282b8796"
     },
     {
       "path": "Foundation/Tools/MeterLayoutRegression.swift",
@@ -5927,8 +5927,8 @@
     {
       "path": "Foundation/Tools/PostCaptureMemoryRegression.swift",
       "mode": "100644",
-      "git_blob": "26788d4c286fb703d1295defbeb5a5e79a047d4e",
-      "sha256": "e6983478affe51e370b1ef3d87d23a8c63819a24e7db8bc7bb75f52678a993bc"
+      "git_blob": "b9a3a4943b6ea799ebd571a01e08bb435a7aa00b",
+      "sha256": "9b260f8d580234361709026f754324112ba92131fcfd8a458f27b467edc2c84e"
     },
     {
       "path": "Foundation/Tools/PreservationUXRegression.swift",
@@ -6179,8 +6179,8 @@
     {
       "path": "Foundation/Tools/test-command-cli.py",
       "mode": "100644",
-      "git_blob": "3e9f14d40eafc29bf981d1b741f2860f4eff5b95",
-      "sha256": "81f91e289c964e8a775fc307ad96846373b07cba66000f1469678d51abd05194"
+      "git_blob": "f3ab58ec8f79304bdb6c59810e4fbaea51a34a90",
+      "sha256": "08fac3a278ded3bd30c36127b7d0cfe4deca050ddbf95dc4dccacc2e29ffbc4f"
     },
     {
       "path": "Foundation/Tools/test-developer-id-verification.py",
@@ -6197,8 +6197,8 @@
     {
       "path": "Foundation/Tools/test-product-identity.py",
       "mode": "100644",
-      "git_blob": "d13fe8626bfc3146668b8efd41179d88b2bf38e6",
-      "sha256": "5f0a912b800ae19f07695f4a9e457074f0efbe32f2202c85331c70c36a02ba5a"
+      "git_blob": "1025292ddd72bda0688adbfe5751a1fa29cbab85",
+      "sha256": "d97b10515026ee3ff1adcccdbfaeca1f1b6fc19990adb195ff0557189ba6f1a6"
     },
     {
       "path": "Foundation/Tools/test-signature-comparison.rb",

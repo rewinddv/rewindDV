@@ -20,12 +20,24 @@ application and driver source, engineering downloads, documentation, issues and
 contributions. Visit [rewinddv.com](https://rewinddv.com) for the project website.
 
 <!-- project-status:start -->
-**Current development:** rewindDV 0.1.24 (Beta). App build 214; driver build 205. [Reviewed public source](https://github.com/rewinddv/rewindDV/tree/a301fcc63a76e98689c7d33e4baf11a09f47c36a).
+**Current development:** rewindDV 0.1.25 (Beta). App build 215; driver build 205. [Reviewed public source](https://github.com/rewinddv/rewindDV/tree/c28df10b55eda6d262ed5caa96eba0928e8c40c0).
 
 **Latest public download:** [Beta 0.1.23 / Driver B204](https://github.com/rewinddv/rewindDV/releases/tag/beta-0.1.23) — engineering prerelease, Developer ID-signed and notarized. App build 213 includes the matching driver. Use normal macOS approval; no SIP change is required. Offline playback, Surgery and inspection require no driver activation. Hardware qualification remains bounded.
 
 Development source and downloads have separate identities and qualification. Application versions and driver builds advance independently. [Machine-readable status](PROJECT-STATUS.json).
 <!-- project-status:end -->
+
+## Recover an interrupted DV capture
+
+1. Confirm the tape is stopped and all capture, monitoring and file writes have finished. Keep the whole original folder untouched and make a copy.
+2. Open **Analysis & Recovery → Interrupted-flight recovery**. Confirm the session is idle and choose **Recover verified prefix…**. This option is also available in Beta 0.1.23.
+3. Select the copied folder containing both `receive.records.raw` and its matching `flight.ndjson`. Choose a separate destination with room for the raw copy, DV and verification files.
+4. Select **Show recovery evidence**. Check for the completed `forensic-prefix.json` receipt. If complete frames were recovered, open `recovered-complete-frames.dv` in Playback.
+
+The raw file contains packet headers. Renaming it cannot convert it to video.
+The recovery excludes unverified trailing bytes and does not certify a whole tape.
+If the journal is missing, preserve the original and check backups for that exact
+folder. Never substitute another capture’s journal.
 
 ## Current cumulative engineering source
 

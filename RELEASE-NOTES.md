@@ -1,5 +1,13 @@
 # Development and releases
 
+## Beta 0.1.25 development source — App215 / Driver205
+
+When receive cleanup fails, the monitor shows the STOP warning before waiting
+for accepted writes. If the journal remains writable, rewindDV records how much
+data reached disk. Hardware controls stay locked. The capture remains incomplete.
+The app retains the signed Driver205 from [0.1.24 source](https://github.com/rewinddv/rewindDV/tree/a301fcc63a76e98689c7d33e4baf11a09f47c36a).
+See [interrupted DV recovery](README.md#recover-an-interrupted-dv-capture).
+
 ## Beta 0.1.24 development source — App214 / Driver205
 
 This source snapshot reduces memory use during metadata summaries and avoids
@@ -11,9 +19,8 @@ DV export now checks interrupted publication against the recorded evidence and
 refuses to mark mixed DV/HDV input complete as DV alone. Driver changes cover
 receive cancellation, reset generation, response handling and interrupt logging.
 
-The [signed download](https://github.com/rewinddv/rewindDV/releases/tag/beta-0.1.23)
-remains Beta 0.1.23. The new source has offline validation only. Physical capture,
-hardware compatibility and signed distribution require separate qualification.
+App214 was superseded before a downloadable package was published.
+Physical capture and hardware compatibility remain unqualified for Driver205.
 
 ## Beta 0.1.23 — App213 / Driver204
 
@@ -38,7 +45,7 @@ This host-only update fixes two inspector and file-opening issues: Capture and P
 This is a software/UI update only. It does not add physical capture qualification. PAL and whole-tape results remain tied to the earlier builds listed in [COMPATIBILITY.md](COMPATIBILITY.md#successful-pal-and-whole-tape-captures).
 
 <!-- project-status:start -->
-**Current development:** rewindDV 0.1.24 (Beta). App build 214; driver build 205. [Reviewed public source](https://github.com/rewinddv/rewindDV/tree/a301fcc63a76e98689c7d33e4baf11a09f47c36a).
+**Current development:** rewindDV 0.1.25 (Beta). App build 215; driver build 205. [Reviewed public source](https://github.com/rewinddv/rewindDV/tree/c28df10b55eda6d262ed5caa96eba0928e8c40c0).
 
 **Latest public download:** [Beta 0.1.23 / Driver B204](https://github.com/rewinddv/rewindDV/releases/tag/beta-0.1.23) — engineering prerelease, Developer ID-signed and notarized. App build 213 includes the matching driver. Use normal macOS approval; no SIP change is required. Offline playback, Surgery and inspection require no driver activation. Hardware qualification remains bounded.
 
