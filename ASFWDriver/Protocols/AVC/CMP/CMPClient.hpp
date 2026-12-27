@@ -41,6 +41,9 @@ using CMPStatus = IRM::AllocationStatus;
 using CMPCallback = std::function<void(CMPStatus status)>;
 enum class MutationOwnership : uint8_t { None, Owned, Uncertain };
 using CMPConnectionCallback = std::function<void(CMPStatus status, MutationOwnership ownership)>;
+// A successful managed break may leave a broadcast using the IRM reservation.
+// Zero means no broadcast remained in the matched compare-swap.
+using ManagedBreakCallback = std::function<void(CMPStatus, uint32_t residualBroadcast)>;
 using PCRReadCallback = std::function<void(bool success, uint32_t value)>;
 
 // Host-side CMP initiator. A lease is keyed by (GUID, PCR direction, plug),
@@ -59,6 +62,7 @@ public:
     void ConnectOPCR(const CMPDevice& device, uint8_t plugNum, uint8_t channel, CMPCallback callback);
     void ConnectOPCRWithOwnership(const CMPDevice& device, uint8_t plugNum, uint8_t channel,
                                   CMPConnectionCallback callback);
+    void DisconnectOwnedOPCR(const CMPDevice& device, uint8_t plugNum, ManagedBreakCallback callback);
     void DisconnectOPCR(const CMPDevice& device, uint8_t plugNum, CMPCallback callback);
 
     void ReadIPCR(const CMPDevice& device, uint8_t plugNum, PCRReadCallback callback);
@@ -97,6 +101,7 @@ private:
         CMPDevice device;
         uint8_t channel;
         LeaseState state;
+        uint32_t installedOPCR{}; // set only by a confirmed ownership-aware connect
     };
 
     using CompareSwapCallback = std::function<void(CMPStatus, uint32_t observed, Async::CompareSwapDisposition disposition)>;
@@ -115,13 +120,15 @@ private:
     void AttemptConnectWithOwnership(const LeaseKey& key, const CMPDevice& device, uint8_t channel,
                         FW::FwSpeed speed, uint8_t attempt, CMPConnectionCallback callback);
     void AttemptDisconnect(const LeaseKey& key, const Lease& lease, uint8_t attempt,
-                           CMPCallback callback);
+                           ManagedBreakCallback callback);
 
     [[nodiscard]] bool BeginConnect(const LeaseKey& key, const CMPDevice& device, uint8_t channel);
-    [[nodiscard]] bool BeginDisconnect(const LeaseKey& key, const CMPDevice& device, Lease& outLease);
+    [[nodiscard]] bool BeginDisconnect(const LeaseKey& key, const CMPDevice& device, Lease& outLease,
+                                       bool requireManaged = false);
     void CompleteConnect(const LeaseKey& key, const CMPDevice& device, uint8_t channel,
-                         CMPStatus status, CMPCallback callback);
-    void CompleteDisconnect(const LeaseKey& key, CMPStatus status, CMPCallback callback);
+                         CMPStatus status, CMPCallback callback, uint32_t installedOPCR = 0);
+    void CompleteDisconnect(const LeaseKey& key, CMPStatus status, ManagedBreakCallback callback,
+                            uint32_t residualBroadcast = 0);
     [[nodiscard]] static CMPStatus MapAsyncStatus(Async::AsyncStatus status) noexcept;
     [[nodiscard]] static uint32_t PCRAddress(PCRDirection direction, uint8_t plugNum) noexcept;
     [[nodiscard]] static uint32_t MPRAddress(PCRDirection direction) noexcept;

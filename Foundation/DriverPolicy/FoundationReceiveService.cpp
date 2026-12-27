@@ -139,6 +139,12 @@ struct Service::Session {
     bool connectInFlight{};
     bool cleanupRequested{};
     bool cleanupStarted{};
+    bool ownerClosed{};
+    uint64_t allocationEpoch{};
+    uint32_t residualBroadcast{};
+    bool broadcastReadPending{};
+    uint64_t lastObservationNs{};
+    uint64_t observationIntervalNs{};
     bool generationInvalidated{};
     State terminalTarget{State::Stopped};
     int32_t terminalStatus{};
@@ -202,14 +208,19 @@ struct Service::Session {
     bool CurrentLocked() const {
         return !runtimeDetached && registry->IsCurrent(route) && hardware->IsAvailable();
     }
+    bool CleanupOutstandingLocked() const {
+        // Failure can be visible just before the asynchronous rollback starts.
+        return !generationInvalidated && (resourcesOwned || connectionOwned ||
+            allocationInFlight || connectInFlight || residualBroadcast || broadcastReadPending ||
+            sink.GetState() == State::CleanupPending);
+    }
     void FailLocked(kern_return_t status) {
         sink.SetState(State::Failed, status);
     }
 
     void BeginCleanup(SessionOwner self) {
-        bool disconnect = false, release = false;
-        uint8_t plug = 0xff, channel = 0xff;
-        uint32_t bandwidth = 0;
+        bool disconnect = false;
+        uint8_t plug = 0xff;
         {
             Guard guard(lock);
             if (runtimeDetached) return;
@@ -238,101 +249,129 @@ struct Service::Session {
             sink.SetState(State::CleanupPending, terminalStatus);
             cleanupStarted = true;
             if (connectionOwned) { disconnect = true; plug = managedPlug; }
-            else if (resourcesOwned) {
-                release = true; channel = managedChannel; bandwidth = managedBandwidth;
-            }
         }
-        if (disconnect) {
-            cmp->DisconnectOPCR({.route = route}, plug, [self](ASFW::CMP::CMPStatus status) {
-                ASFW_LOG(Isoch, "[FoundationRX] disconnect guid=0x%llx gen=%u plug=%u status=%u",
+        if (!disconnect) {
+            ReleaseReservation(self);
+            return;
+        }
+        cmp->DisconnectOwnedOPCR({.route = route}, plug,
+            [self](ASFW::CMP::CMPStatus status, uint32_t residual) {
+                ASFW_LOG(Isoch, "[FoundationRX] disconnect guid=0x%llx gen=%u plug=%u status=%u residual=0x%08x",
                          self->route.guid, self->route.generation.value, self->managedPlug,
-                         static_cast<unsigned>(status));
-                bool releaseResources = false, mustQuarantine = false;
-                uint8_t channel = 0xff;
-                uint32_t bandwidth = 0;
+                         static_cast<unsigned>(status), residual);
+                bool mustQuarantine = false;
                 {
                     Guard guard(self->lock);
-                    if (self->runtimeDetached) return;
-                    self->connectionOwned = false;
-                    if (self->generationInvalidated || !self->registry->IsCurrent(self->route) ||
+                    if (self->runtimeDetached || self->generationInvalidated) return;
+                    if (!self->registry->IsCurrent(self->route) ||
                         self->irm->GetGeneration() != self->route.generation) {
                         self->generationInvalidated = true;
+                        self->connectionOwned = self->resourcesOwned = false;
+                        self->sink.SetState(State::BusReset);
+                        return;
+                    }
+                    if (status != ASFW::CMP::CMPStatus::Success) {
+                        self->sink.SetState(State::Quarantined, ToIOReturn(status));
+                        mustQuarantine = true;
+                    } else {
                         self->connectionOwned = false;
+                        // A matched BREAK removes only our P2P count. The
+                        // surviving broadcast may still consume our channel.
+                        self->residualBroadcast = residual;
+                        if (residual) return;
+                    }
+                }
+                if (mustQuarantine) self->quarantine();
+                else self->ReleaseReservation(self);
+            });
+    }
+
+    // The watchdog issues at most one read at a time. No repeated BREAK,
+    // forced broadcast clear, timeout-based release or work from Snapshot.
+    void ObserveBroadcast(SessionOwner self, uint64_t nowNs) {
+        bool uncertain = false;
+        {
+            Guard guard(lock);
+            if (!residualBroadcast || broadcastReadPending || runtimeDetached ||
+                generationInvalidated || sink.GetState() != State::CleanupPending ||
+                nowNs - lastObservationNs < observationIntervalNs) return;
+            if (!CurrentLocked() || irm->GetGeneration() != route.generation ||
+                irm->GetRouteEpoch() != allocationEpoch) {
+                sink.SetState(State::Quarantined, kIOReturnAborted);
+                uncertain = true;
+            } else {
+                broadcastReadPending = true;
+                lastObservationNs = nowNs;
+                observationIntervalNs = observationIntervalNs == 0 ? 50'000'000 :
+                    std::min<uint64_t>(observationIntervalNs * 2, 1'000'000'000);
+            }
+        }
+        if (uncertain) { quarantine(); return; }
+        cmp->ReadOPCR({.route = route}, managedPlug, [self](bool success, uint32_t current) {
+            bool mustQuarantine = false;
+            {
+                Guard guard(self->lock);
+                self->broadcastReadPending = false;
+                if (self->runtimeDetached || self->generationInvalidated ||
+                    self->sink.GetState() != State::CleanupPending || !self->residualBroadcast) return;
+                // A timeout or unchanged broadcast is not evidence of release.
+                // Read again on a later watchdog tick without replaying any write.
+                if (!success || current == self->residualBroadcast) return;
+                if (current != (self->residualBroadcast & ~ASFW::CMP::PCRBits::kBroadcastMask)) {
+                    self->sink.SetState(State::Quarantined, kIOReturnAborted);
+                    mustQuarantine = true;
+                } else {
+                    self->residualBroadcast = 0;
+                }
+            }
+            if (mustQuarantine) self->quarantine();
+            else self->ReleaseReservation(self);
+        });
+    }
+
+    void ReleaseReservation(SessionOwner self) {
+        bool uncertain = false;
+        {
+            Guard guard(lock);
+            if (runtimeDetached || generationInvalidated || residualBroadcast ||
+                sink.GetState() != State::CleanupPending) return;
+            if (!resourcesOwned) { sink.SetState(terminalTarget, terminalStatus); return; }
+            if (!CurrentLocked() || irm->GetGeneration() != route.generation ||
+                irm->GetRouteEpoch() != allocationEpoch) {
+                sink.SetState(State::Quarantined, kIOReturnAborted);
+                uncertain = true;
+            }
+        }
+        if (uncertain) { quarantine(); return; }
+        irm->ReleaseResourcesForGeneration(managedChannel, managedBandwidth, managedBandwidthCeiling,
+            route.generation, [self](ASFW::IRM::AllocationStatus status,
+                                     ASFW::IRM::ResourceOwnership ownership) {
+                ASFW_LOG(Isoch, "[FoundationRX] release guid=0x%llx gen=%u ch=%u bw=%u ceiling=%u status=%u ownership=%u",
+                         self->route.guid, self->route.generation.value, self->managedChannel,
+                         self->managedBandwidth, self->managedBandwidthCeiling,
+                         static_cast<unsigned>(status), static_cast<unsigned>(ownership));
+                bool mustQuarantine = false;
+                {
+                    Guard guard(self->lock);
+                    if (self->runtimeDetached || self->generationInvalidated) return;
+                    // A reset abort can complete the IRM operation after route
+                    // invalidation but before the controller calls StopAll(true).
+                    if (!self->registry->IsCurrent(self->route) ||
+                        self->irm->GetGeneration() != self->route.generation) {
+                        self->generationInvalidated = true;
                         self->resourcesOwned = false;
                         self->sink.SetState(State::BusReset);
-                    } else if (status == ASFW::CMP::CMPStatus::Success) {
-                        releaseResources = self->resourcesOwned;
-                        channel = self->managedChannel;
-                        bandwidth = self->managedBandwidth;
-                        if (!releaseResources)
-                            self->sink.SetState(self->terminalTarget, self->terminalStatus);
+                    } else if (status == ASFW::IRM::AllocationStatus::Success &&
+                               ownership == ASFW::IRM::ResourceOwnership::None) {
+                        self->resourcesOwned = false;
+                        self->sink.SetState(self->terminalTarget, self->terminalStatus);
                     } else {
                         self->sink.SetState(State::Quarantined, ToIOReturn(status));
                         mustQuarantine = true;
                     }
                 }
                 if (mustQuarantine) self->quarantine();
-                if (releaseResources) {
-                    self->irm->ReleaseResourcesForGeneration(channel, bandwidth,
-                        self->managedBandwidthCeiling,
-                        self->route.generation,
-                        [self](ASFW::IRM::AllocationStatus releaseStatus,
-                               ASFW::IRM::ResourceOwnership ownership) {
-                            ASFW_LOG(Isoch, "[FoundationRX] release guid=0x%llx gen=%u ch=%u bw=%u ceiling=%u status=%u ownership=%u",
-                                     self->route.guid, self->route.generation.value,
-                                     self->managedChannel, self->managedBandwidth,
-                                     self->managedBandwidthCeiling, static_cast<unsigned>(releaseStatus),
-                                     static_cast<unsigned>(ownership));
-                            bool mustQuarantine = false;
-                            {
-                                Guard guard(self->lock);
-                                if (self->runtimeDetached) return;
-                                if (self->generationInvalidated) {
-                                    self->resourcesOwned = false;
-                                } else if (releaseStatus == ASFW::IRM::AllocationStatus::Success &&
-                                           ownership == ASFW::IRM::ResourceOwnership::None)
-                                {
-                                    self->resourcesOwned = false;
-                                    self->sink.SetState(self->terminalTarget, self->terminalStatus);
-                                }
-                                else {
-                                    self->sink.SetState(State::Quarantined, ToIOReturn(releaseStatus));
-                                    mustQuarantine = true;
-                                }
-                            }
-                            if (mustQuarantine) self->quarantine();
-                        });
-                }
             });
-        } else if (release) {
-            irm->ReleaseResourcesForGeneration(channel, bandwidth, managedBandwidthCeiling,
-                route.generation,
-                [self](ASFW::IRM::AllocationStatus status,
-                       ASFW::IRM::ResourceOwnership ownership) {
-                ASFW_LOG(Isoch, "[FoundationRX] rollback guid=0x%llx gen=%u ch=%u bw=%u ceiling=%u status=%u ownership=%u",
-                         self->route.guid, self->route.generation.value,
-                         self->managedChannel, self->managedBandwidth,
-                         self->managedBandwidthCeiling, static_cast<unsigned>(status),
-                         static_cast<unsigned>(ownership));
-                bool mustQuarantine = false;
-                {
-                    Guard guard(self->lock);
-                    if (self->runtimeDetached) return;
-                    if (self->generationInvalidated) {
-                        self->resourcesOwned = false;
-                    } else if (status == ASFW::IRM::AllocationStatus::Success &&
-                               ownership == ASFW::IRM::ResourceOwnership::None) {
-                        self->resourcesOwned = false;
-                        self->sink.SetState(self->terminalTarget, self->terminalStatus);
-                    }
-                    else {
-                        self->sink.SetState(State::Quarantined, ToIOReturn(status));
-                        mustQuarantine = true;
-                    }
-                }
-                if (mustQuarantine) self->quarantine();
-            });
-        }
     }
 
     void StartReceiveOnManagedChannel(SessionOwner self) {
@@ -532,6 +571,7 @@ struct Service::Session {
                 self->managedBandwidth = *bandwidth;
                 self->managedBandwidthCeiling = snapshot.bandwidthAvailable;
                 self->allocationPlan = plan;
+                self->allocationEpoch = self->irm->GetRouteEpoch();
                 self->allocationInFlight = true;
             }
             ASFW_LOG(Isoch,
@@ -771,7 +811,7 @@ kern_return_t Service::Stop(uint64_t owner, uint64_t epoch) {
         if (!session_) return kIOReturnNotReady;
         target = session_;
         Guard sessionGuard(target->lock);
-        if (target->owner != owner || target->epoch != epoch) return kIOReturnNotPrivileged;
+        if (target->ownerClosed || target->owner != owner || target->epoch != epoch) return kIOReturnNotPrivileged;
         const auto before = target->sink.GetState();
         result = target->StopLocked(State::Stopped);
         newlyQuarantined = before != State::Quarantined &&
@@ -798,15 +838,34 @@ kern_return_t Service::StopAll(bool busReset) {
     if (result == kIOReturnSuccess) target->BeginCleanup(target);
     return result;
 }
+void Service::PollManagedCleanup(uint64_t nowNs) {
+    if (!lock_) return;
+    SessionOwner target;
+    {
+        Guard guard(lock_);
+        if (!session_) return;
+        target = session_;
+        Guard sessionGuard(target->lock);
+        const auto state = target->sink.GetState();
+        if (target->ownerClosed && !IsLive(state) && !target->CleanupOutstandingLocked()) {
+            session_.reset();
+            return;
+        }
+        if (!target->residualBroadcast || state != State::CleanupPending) return;
+    }
+    target->ObserveBroadcast(target, nowNs);
+}
+
 kern_return_t Service::RetireRuntimeBindings() {
     if (!lock_) return kIOReturnNoResources;
     Guard guard(lock_);
     if (!session_) return kIOReturnSuccess;
-    Guard sessionGuard(session_->lock);
-    auto& target = *session_.get();
+    auto retained = session_;
+    Guard sessionGuard(retained->lock);
+    auto& target = *retained.get();
     if (target.runtimeDetached) return kIOReturnSuccess;
     const auto state = target.sink.GetState();
-    if (target.armed || IsLive(state) || state == State::CleanupPending ||
+    if (target.armed || IsLive(state) || target.CleanupOutstandingLocked() ||
         state == State::Quarantined) return kIOReturnBusy;
     // Root has already retired all callback producers. Do not retain clients
     // borrowing the old bus through the user's final raw-ring drain.
@@ -817,6 +876,7 @@ kern_return_t Service::RetireRuntimeBindings() {
     target.hardware.reset();
     target.isoch = nullptr;
     target.quarantine = {};
+    if (target.ownerClosed) session_.reset();
     return kIOReturnSuccess;
 }
 kern_return_t Service::ReleaseOwner(uint64_t owner) {
@@ -829,7 +889,12 @@ kern_return_t Service::ReleaseOwner(uint64_t owner) {
         target = session_;
         Guard sessionGuard(target->lock);
         result = target->StopLocked(State::Stopped);
-        if (result == kIOReturnSuccess) session_.reset();
+        if (result == kIOReturnSuccess) {
+            // A closed client can no longer poll. Keep the reservation visible
+            // to reset and teardown until asynchronous cleanup has settled.
+            if (target->CleanupOutstandingLocked()) target->ownerClosed = true;
+            else session_.reset();
+        }
     }
     if (result == kIOReturnSuccess) target->BeginCleanup(target);
     return result;
@@ -839,7 +904,7 @@ kern_return_t Service::Snapshot(uint64_t owner, uint64_t epoch, StatusWire& outp
     Guard guard(lock_);
     if (!session_) return kIOReturnNotReady;
     Guard sessionGuard(session_->lock);
-    if (session_->owner != owner || session_->epoch != epoch) return kIOReturnNotPrivileged;
+    if (session_->ownerClosed || session_->owner != owner || session_->epoch != epoch) return kIOReturnNotPrivileged;
     output = session_->sink.Snapshot();
     return kIOReturnSuccess;
 }
@@ -848,7 +913,7 @@ kern_return_t Service::Acknowledge(uint64_t owner, uint64_t epoch, uint64_t thro
     Guard guard(lock_);
     if (!session_) return kIOReturnNotReady;
     Guard sessionGuard(session_->lock);
-    if (session_->owner != owner || session_->epoch != epoch) return kIOReturnNotPrivileged;
+    if (session_->ownerClosed || session_->owner != owner || session_->epoch != epoch) return kIOReturnNotPrivileged;
     return session_->sink.Acknowledge(through) ? kIOReturnSuccess : kIOReturnBadArgument;
 }
 kern_return_t Service::CopyMemory(uint64_t owner, uint64_t* options, IOMemoryDescriptor** memory) const {
@@ -856,7 +921,7 @@ kern_return_t Service::CopyMemory(uint64_t owner, uint64_t* options, IOMemoryDes
     Guard guard(lock_);
     if (!session_) return kIOReturnNotReady;
     Guard sessionGuard(session_->lock);
-    if (session_->owner != owner) return kIOReturnNotPrivileged;
+    if (session_->ownerClosed || session_->owner != owner) return kIOReturnNotPrivileged;
     *options = kIOUserClientMemoryReadOnly;
     session_->memory->retain();
     *memory = session_->memory.get();

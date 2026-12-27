@@ -4,10 +4,9 @@ Use Xcode 27 and its installed Apple SDKs on macOS. Preserve the project's
 per-target architectures and deployment settings. The app deployment floor is
 macOS 26.0; that setting alone is not a qualification claim for every OS release.
 
-Beta 0.1.25 builds only App215. Driver205 retains its original 0.1.24
-version, signature and [source](https://github.com/rewinddv/rewindDV/tree/a301fcc63a76e98689c7d33e4baf11a09f47c36a).
-Use the host-only project below for an unsigned compile. The normal driver
-target rejects a reuse reservation.
+Beta 0.1.26 development builds App216 and Driver206 together. The unsigned
+compile below covers the embedded driver. The signed Beta 0.1.25 download
+retains Driver205 and has its own [build instructions](https://github.com/rewinddv/rewindDV/blob/beta-0.1.25/BUILDING.md).
 
 Clone `https://github.com/rewinddv/rewindDV.git` and run from its root.
 The automatic source archives on historical LAB release tags are hub snapshots;
@@ -22,9 +21,7 @@ export CLANG_MODULE_CACHE_PATH="$build_root/clang-cache"
 export SWIFT_MODULECACHE_PATH="$build_root/swift-cache"
 mkdir -p "$TMPDIR" "$CLANG_MODULE_CACHE_PATH" "$SWIFT_MODULECACHE_PATH"
 python3 -B Foundation/Tools/product_identity.py --check
-python3 -B Foundation/Tools/driver_reuse.py "$build_root/AppOnly.xcodeproj"
-xcodebuild -project "$build_root/AppOnly.xcodeproj" -target RewindDV \
-  "SRCROOT=$PWD/Foundation" "PROJECT_DIR=$PWD/Foundation" \
+xcodebuild -project Foundation/RewindDV.xcodeproj -target RewindDV \
   -configuration Release SYMROOT="$build_root/Products" \
   OBJROOT="$build_root/Intermediates" \
   CLANG_MODULE_CACHE_PATH="$build_root/Modules" CODE_SIGNING_ALLOWED=NO build
@@ -52,7 +49,7 @@ and retain exact toolchain and source provenance. For a reuse reservation, use
 `Foundation/Tools/build-app-only.py` with the exact pinned signed DEXT and its
 original public-source receipt; see [retained-driver packaging](Foundation/Docs/UnchangedDriverPackaging.md)
 and [the release workflow](RELEASING.md). An arbitrary installed driver is not a
-valid substitute. The unsigned compile above excludes the driver. It does not
+valid substitute. The unsigned compile above does not
 produce an installable distribution or qualify acquisition.
 
 For a fresh-driver Apple Development Debug build, retain Automatic target signing and pass

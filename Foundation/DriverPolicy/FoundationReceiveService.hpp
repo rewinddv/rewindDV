@@ -30,6 +30,8 @@ public:
         std::function<void()> quarantine, SessionWire& output);
     kern_return_t Stop(uint64_t owner, uint64_t epoch);
     kern_return_t StopAll(bool busReset = false);
+    // Serialized driver watchdog only, while normal work is admitted.
+    void PollManagedCleanup(uint64_t nowNs);
     // Root-only: after native/async callback and DMA retirement, before bus destruction.
     // Preserve the terminal raw ring and owner acknowledgement contract.
     kern_return_t RetireRuntimeBindings();

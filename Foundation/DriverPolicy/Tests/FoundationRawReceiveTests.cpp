@@ -108,6 +108,7 @@ struct Fixture {
         assert(bus.WriteCount() == 0 && bus.LockCount() == 0);
     }
     void ManagedActive(uint32_t bandwidthBaseline = 4915) {
+        const auto priorLocks = bus.LockCount();
         bus.SetLockMode(HeldReads::LockMode::kEchoCompare);
         assert(Start() == kIOReturnSuccess);
         bus.Complete(0x3fffff01); // one output plug, S100, broadcast channel 63
@@ -122,7 +123,13 @@ struct Fixture {
         assert(Status().state == uint32_t(RX::State::Active));
         assert(Status().channel == 0);
         assert(Status().channelEvidence == uint32_t(RX::ChannelEvidence::OwnedManagedP2P));
-        assert(bus.WriteCount() == 0 && bus.LockCount() == 3);
+        assert(bus.WriteCount() == 0 && bus.LockCount() == priorLocks + 3);
+    }
+    void StopManaged() {
+        hardware->SetTestRegister(
+            static_cast<Register32>(DMAContextHelpers::IsoRcvContextControlSet(0)), 0);
+        assert(service.Stop(10, session.epoch) == kIOReturnSuccess);
+        assert(Status().state == uint32_t(RX::State::CleanupPending));
     }
 };
 
@@ -855,6 +862,128 @@ int main(int argc, char**) {
         assert(f.service.Acknowledge(10, f.session.epoch, 1) == kIOReturnSuccess);
         assert(f.service.ReleaseOwner(10) == kIOReturnSuccess);
         assert(f.bus.reads == reads && f.bus.LockCount() == locks && f.bus.WriteCount() == writes);
+    }
+    {
+        // Managed P2P disconnect must preserve a device-asserted broadcast bit
+        // (observed on Sony DCR-VX2000: oPCR[0] becomes 0xc100007a while
+        // playing) instead of failing disconnect and quarantining the driver.
+        Fixture f;
+        f.ManagedActive();
+        f.hardware->SetTestRegister(
+            static_cast<Register32>(DMAContextHelpers::IsoRcvContextControlSet(0)), 0);
+        assert(f.service.Stop(10, f.session.epoch) == kIOReturnSuccess);
+        assert(f.Status().state == uint32_t(RX::State::CleanupPending));
+        f.bus.Complete(0xc100007a); // online + broadcast=1 + p2p=1 + ch=0 + payload=0x7a
+        assert(f.bus.LockCount() == 4);
+        assert(DecodeBigEndianQuadlet(std::span<const uint8_t>(f.bus.LastLockOperand()).subspan(0, 4)) == 0xc100007a);
+        assert(DecodeBigEndianQuadlet(std::span<const uint8_t>(f.bus.LastLockOperand()).subspan(4, 4)) == 0xc000007a);
+        assert(f.bus.pending.empty());
+        f.service.PollManagedCleanup(50'000'000);
+        f.service.PollManagedCleanup(75'000'000);
+        assert(f.bus.pending.size() == 1); // one observation in flight
+        f.bus.Complete(0xc000007a);
+        assert(f.service.Stop(10, f.session.epoch) == kIOReturnSuccess);
+        assert(f.bus.LockCount() == 4 && f.bus.pending.empty());
+        f.service.PollManagedCleanup(99'000'000);
+        assert(f.bus.pending.empty());
+        f.service.PollManagedCleanup(100'000'000);
+        f.bus.CompleteWithStatus(AsyncStatus::kTimeout);
+        assert(f.Status().state == uint32_t(RX::State::CleanupPending));
+        f.service.PollManagedCleanup(200'000'000);
+        f.bus.Complete(0x8000007a); // broadcast cleared, same output plug
+        assert(f.bus.LockCount() == 4 && f.bus.pending.size() == 1);
+        f.service.PollManagedCleanup(400'000'000);
+        assert(f.bus.pending.size() == 1);
+        f.bus.Complete(4915 - 2480); // IRM bandwidth release read
+        f.bus.Complete(0x00000000);  // IRM channel 0 release read
+        assert(f.Status().state == uint32_t(RX::State::Stopped));
+        assert(f.quarantineCalls == 0 && f.bus.pending.empty() && f.bus.LockCount() == 6);
+        assert(f.service.ReleaseOwner(10) == kIOReturnSuccess);
+        const auto inspector = Policy::TryAcquireActivity(Policy::ActivityKind::kInspector);
+        assert(inspector);
+        Policy::ReleaseActivity(inspector);
+        const auto oldEpoch = f.session.epoch;
+        f.ManagedActive();
+        assert(f.session.epoch > oldEpoch);
+        f.StopManaged();
+        f.bus.Complete(0x8100007a);
+        f.bus.Complete(4915 - 2480);
+        f.bus.Complete(0);
+        assert(f.Status().state == uint32_t(RX::State::Stopped));
+        assert(f.bus.LockCount() == 12 && f.bus.pending.empty() && f.quarantineCalls == 0);
+        assert(f.service.ReleaseOwner(10) == kIOReturnSuccess);
+    }
+    {
+        Fixture f;
+        f.ManagedActive();
+        f.StopManaged();
+        assert(f.service.ReleaseOwner(10) == kIOReturnSuccess);
+        f.bus.Complete(0xc100007a); // owner closed before the CAS
+        for (uint64_t seconds = 1; seconds <= 35; ++seconds) {
+            f.service.PollManagedCleanup(seconds * 1'000'000'000);
+            f.bus.Complete(0xc000007a);
+            assert(f.bus.pending.empty() && f.bus.LockCount() == 4);
+        }
+        assert(f.service.RetireRuntimeBindings() == kIOReturnBusy);
+        assert(f.Start() == kIOReturnBusy);
+        assert(Policy::TryAcquireActivity(Policy::ActivityKind::kInspector) == 0);
+        assert(f.quarantineCalls == 0);
+        f.service.PollManagedCleanup(36'000'000'000);
+        f.bus.Complete(0x8000007a);
+        f.bus.Complete(4915 - 2480);
+        f.bus.Complete(0);
+        f.service.PollManagedCleanup(37'000'000'000);
+        assert(!Policy::IsActivityActive(Policy::ActivityKind::kReceive));
+        assert(f.bus.LockCount() == 6 && f.bus.pending.empty());
+    }
+    for (bool resetDuringCAS : {false, true}) {
+        Fixture f;
+        f.ManagedActive();
+        f.StopManaged();
+        f.bus.SetDeferLocks(resetDuringCAS);
+        f.bus.Complete(0xc100007a);
+        f.service.PollManagedCleanup(50'000'000);
+        assert(f.service.StopAll(true) == kIOReturnSuccess);
+        assert(f.service.RetireRuntimeBindings() == kIOReturnSuccess);
+        if (resetDuringCAS) assert(f.bus.DrainLocks() == 1);
+        else f.bus.Complete(0x8000007a);
+        f.service.PollManagedCleanup(500'000'000);
+        assert(f.Status().state == uint32_t(RX::State::BusReset));
+        assert(f.bus.LockCount() == 4 && f.bus.pending.empty() && f.quarantineCalls == 0);
+    }
+    {
+        Fixture f;
+        f.ManagedActive();
+        f.StopManaged();
+        f.bus.Complete(0xc100007a);
+        f.service.PollManagedCleanup(50'000'000);
+        f.bus.Complete(0x8000007a);
+        assert(f.bus.pending.size() == 1);
+        f.registry->InvalidateLiveMappingsForBusReset();
+        f.bus.SetGeneration(ASFW::FW::Generation{8});
+        f.bus.CompleteWithStatus(AsyncStatus::kStaleGeneration);
+        assert(f.Status().state == uint32_t(RX::State::BusReset));
+        assert(f.service.StopAll(true) == kIOReturnSuccess);
+        assert(f.quarantineCalls == 0 && f.bus.LockCount() == 4 && f.bus.pending.empty());
+    }
+    for (unsigned fault = 0; fault < 5; ++fault) {
+        Fixture f;
+        f.ManagedActive();
+        f.StopManaged();
+        if (fault == 0) f.bus.SetNextLockStatus(AsyncStatus::kTimeout);
+        if (fault == 1) f.bus.FailNextCompareSwap();
+        f.bus.Complete(0xc100007a);
+        if (fault == 1) f.bus.Complete(0x8100007b); // contention, then changed payload
+        if (fault >= 2) {
+            f.service.PollManagedCleanup(50'000'000);
+            if (fault == 2) f.irm->SetIRMNode(3, ASFW::IRM::Generation{7});
+            if (fault == 3) f.irm->SetIRMNode(2, ASFW::IRM::Generation{7}, 123);
+            f.bus.Complete(fault == 4 ? 0x8100007a : 0x8000007a);
+        }
+        f.service.PollManagedCleanup(2'000'000'000);
+        assert(f.Status().state == uint32_t(RX::State::Quarantined));
+        assert(f.quarantineCalls == 1 && f.bus.pending.empty() && f.bus.LockCount() == 4);
+        assert(f.service.ReleaseOwner(10) != kIOReturnSuccess);
     }
     {
         auto* f = new Fixture; // deliberate retained quarantine graph

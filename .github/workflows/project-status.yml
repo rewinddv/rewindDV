@@ -19,7 +19,23 @@ jobs:
           persist-credentials: false
       - run: python3 -B tools/test_project_status.py
       - run: python3 -B tools/test_release_candidate.py
-      - run: python3 -B tools/project_status.py
+      - name: Check proposed source and published baseline
+        if: github.event_name == 'pull_request'
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        run: |
+          git diff --check "$BASE_SHA" HEAD
+          python3 -B Foundation/Tools/product_identity.py --check
+          if git diff --quiet "$BASE_SHA" HEAD -- PROJECT-STATUS.json SOURCE-MANIFEST.json; then
+            # Ordinary contributions intentionally change the published inputs.
+            # Check the immutable baseline separately, without repinning it.
+            git worktree add --detach "$RUNNER_TEMP/published" "$BASE_SHA"
+            python3 -B "$RUNNER_TEMP/published/tools/project_status.py"
+            python3 -B tools/project_status.py --check-proposal-docs
+            echo "Verified baseline. Maintainers must pin updated source before landing." >> "$GITHUB_STEP_SUMMARY"
+          else
+            python3 -B tools/project_status.py
+          fi
       - name: Verify newest public download
         if: github.event_name != 'pull_request'
         env:

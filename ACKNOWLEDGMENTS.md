@@ -4,6 +4,14 @@ rewindDV is developed by Rewind Digital. It builds on substantial open-source
 engineering, and we are grateful to the people and organizations below.
 This is a modified downstream product; no upstream endorsement is implied.
 
+## Sony DCR-VX2000 capture
+
+[Ayo Osonowo (@ayooo1)](https://github.com/ayooo1) identified the VX2000
+STOP failure, traced it to the broadcast flag on the output plug, and
+contributed the broadcast-preserving disconnect change and both the CMP and
+receive regression tests. See [issue #4](https://github.com/rewinddv/rewindDV/issues/4)
+and [PR #5](https://github.com/rewinddv/rewindDV/pull/5).
+
 ## ASFireWire — driver foundation
 
 [ASFireWire](https://github.com/mrmidi/ASFireWire), copyright 2024–2026 ASFireWire

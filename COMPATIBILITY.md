@@ -23,6 +23,15 @@ The capture and playback inspectors show every observed pack using a classifier/
 Historical PAL captures, a completed whole-tape NTSC workflow and later reconnect/reread/idle observations retain their actual tested-build scope. The exact App213/Driver204 binaries in Beta 0.1.23 have bounded Sony STOP, capture reentry, finalized capture and saved-playback evidence. Watchdog recoveries, CIP discontinuities, incomplete frames and unexplained startup delay remain recorded; pristine continuity and endurance are not qualified.
 
 
+## Beta 0.1.26 development — Sony DCR-VX2000
+
+The [VX2000 report](https://github.com/rewinddv/rewindDV/issues/4) describes
+a physical capture on Driver204. Driver206 passed simulated STOP and
+second-session tests. No physical VX2000 capture has been verified with
+Driver206. The time between stopping the tape and the broadcast flag
+clearing on this camera is unknown. A persistent broadcast can still
+exceed the app's cleanup deadline.
+
 ## Beta 0.1.25 — App215 / retained Driver205
 
 The new checkpoint and recovery tests use simulated transport and storage

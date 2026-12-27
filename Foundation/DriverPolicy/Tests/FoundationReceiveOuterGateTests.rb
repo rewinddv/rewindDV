@@ -5,6 +5,7 @@ driver = File.read(File.join(root, 'ASFWDriver/ASFWDriver.cpp'))
 context = File.read(File.join(root, 'ASFWDriver/Service/DriverContext.cpp'))
 async = File.read(File.join(root, 'ASFWDriver/Async/AsyncSubsystemLifecycle.cpp'))
 checks = {
+  'watchdog stops on synchronous managed cleanup quarantine' => driver.match?(/ctx\.foundationReceive\.PollManagedCleanup\(nowNs\);\s*if \(ctx\.receiveQuarantined\.load\(std::memory_order_acquire\)\) return;/),
   'terminal Stop revokes MMIO before entering coordinator teardown' => driver.match?(/IMPL\(ASFWDriver, Stop\).*?LatchProviderRevokedAndDrain\(\);.*?RequestRuntimeQuiesce\(static_cast<uint32_t>\(QuiesceReason::kProviderRevoked\)\)/m),
   'terminal finalizer uses the shared exactly-once superclass receipt' => driver.match?(/void ASFWDriver::CompleteNativeRuntimeDrain.*?if \(ivars->stopPending\) \{\s*\(void\)CompleteServiceStop\(ivars->stopProvider\);/m),
   'terminal completion permanently refuses runtime restart' => driver.include?('if (ivars->stopCompleted) return kIOReturnNotReady;'),

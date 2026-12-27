@@ -1292,6 +1292,10 @@ void ASFWDriver::AsyncWatchdogTimerFired_Impl(ASFWDriver_AsyncWatchdogTimerFired
             const uint64_t nowNs = ASFW::Timing::hostTicksToNanos(mach_absolute_time());
             if (nowNs - ctx.interruptProbeTimeNs >= 50'000'000 && ctx.deps.hardware && ctx.deps.interrupts) {
                 ctx.interruptProbeTimeNs = nowNs;
+#ifdef REWINDDV_FOUNDATION
+                ctx.foundationReceive.PollManagedCleanup(nowNs);
+                if (ctx.receiveQuarantined.load(std::memory_order_acquire)) return;
+#endif
                 const auto completed = ctx.completedInterrupts.load(std::memory_order_acquire);
                 const bool active = ctx.interruptHandlerActive.load(std::memory_order_acquire);
                 if (ctx.interruptRearmAwaitingProgress && completed != ctx.interruptRearmEpoch) {

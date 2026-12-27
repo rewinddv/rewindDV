@@ -18,6 +18,7 @@ using ASFW::Async::InterfaceCompletionCallback;
 using ASFW::CMP::CMPClient;
 using ASFW::CMP::CMPDevice;
 using ASFW::CMP::CMPStatus;
+using ASFW::CMP::MutationOwnership;
 using ASFW::FW::FwSpeed;
 using ASFW::FW::Generation;
 using ASFW::FW::NodeId;
@@ -260,6 +261,115 @@ TEST(CMPConnectionTests, RejectedLockCompletesAndDoesNotCreateALease) {
     });
     EXPECT_EQ(completions, 2u); EXPECT_EQ(bus.lockCount, 2u);
     EXPECT_EQ(bus.pcrByNode_[2], 0x81058000u);
+}
+
+TEST(CMPConnectionTests, DisconnectPreservesBroadcastBitAssertedDuringActiveLease) {
+    CMPBus bus;
+    bus.mprValue = 0x3fffff01U; // S100, broadcast ch 63, one plug
+    bus.routeSpeed = FwSpeed::S100;
+    bus.pcrByNode_[2] = 0x8000007aU; // online, free, payload 0x7a (DV)
+    CMPClient cmp(bus, bus, bus.routes);
+    const auto device = Device(bus.routes, 0xA, 2);
+
+    CMPStatus connectStatus = CMPStatus::Failed;
+    cmp.ConnectOPCRWithOwnership(device, 0, 0, [&](CMPStatus result, MutationOwnership owner) {
+        EXPECT_EQ(owner, MutationOwnership::Owned);
+        connectStatus = result;
+    });
+    ASSERT_EQ(connectStatus, CMPStatus::Success);
+    ASSERT_EQ(bus.pcrByNode_[2], 0x8100007aU);
+
+    // Simulate camcorder firmware asserting broadcast=1 during playback
+    // (observed on Sony DCR-VX2000: oPCR[0] becomes 0xc100007a).
+    bus.pcrByNode_[2] = 0xc100007aU;
+
+    CMPStatus disconnectStatus = CMPStatus::Failed;
+    cmp.DisconnectOwnedOPCR(device, 0, [&](CMPStatus result, uint32_t residual) {
+        EXPECT_EQ(residual, 0xc000007aU);
+        disconnectStatus = result;
+    });
+    EXPECT_EQ(disconnectStatus, CMPStatus::Success);
+    EXPECT_EQ(bus.lockCount, 2U);
+    EXPECT_EQ(bus.pcrByNode_[2], 0xc000007aU); // p2p 1->0, broadcast bit preserved
+}
+
+TEST(CMPConnectionTests, BroadcastExceptionExcludesInputAndUnmanagedOutput) {
+    for (bool input : {false, true}) {
+        CMPBus bus;
+        CMPClient cmp(bus, bus, bus.routes);
+        const auto device = Device(bus.routes, 0xA, 2);
+        CMPStatus status = CMPStatus::Failed;
+        auto done = [&](CMPStatus result) { status = result; };
+        if (input) cmp.ConnectIPCR(device, 0, 5, done);
+        else cmp.ConnectOPCR(device, 0, 5, done);
+        ASSERT_EQ(status, CMPStatus::Success);
+        const auto current = bus.pcrByNode_[2] |= 0x40000000U;
+        unsigned calls = 0;
+        cmp.DisconnectOwnedOPCR(device, 0, [&](CMPStatus result, uint32_t residual) {
+            ++calls;
+            EXPECT_EQ(result, CMPStatus::Failed);
+            EXPECT_EQ(residual, 0U);
+        });
+        EXPECT_EQ(calls, 1U);
+        if (input) cmp.DisconnectIPCR(device, 0, done);
+        else cmp.DisconnectOPCR(device, 0, done);
+        EXPECT_EQ(status, CMPStatus::Failed);
+        EXPECT_EQ(bus.pcrByNode_[2], current);
+        EXPECT_EQ(bus.lockCount, 1U);
+    }
+}
+
+TEST(CMPConnectionTests, BroadcastMustMatchInstalledLeaseAndCurrentRoute) {
+    // Changed channel, count, payload, online, overhead, data rate or route.
+    for (uint32_t delta : {0x10000U, 0x03000000U, 0x01000000U, 1U, 0x80000000U,
+                           0x400U, 0x4000U, 0U}) {
+        CMPBus bus;
+        CMPClient cmp(bus, bus, bus.routes);
+        const auto device = Device(bus.routes, 0xA, 2);
+        cmp.ConnectOPCRWithOwnership(device, 0, 0, [](CMPStatus status, MutationOwnership owner) {
+            EXPECT_EQ(status, CMPStatus::Success);
+            EXPECT_EQ(owner, MutationOwnership::Owned);
+        });
+        const uint32_t changed = (bus.pcrByNode_[2] | 0x40000000U) ^ delta;
+        bus.pcrByNode_[2] = changed;
+        if (!delta) cmp.InvalidateRoute(device.route);
+        unsigned calls = 0;
+        cmp.DisconnectOwnedOPCR(device, 0, [&](CMPStatus result, uint32_t residual) {
+            ++calls;
+            EXPECT_EQ(result, CMPStatus::Failed);
+            EXPECT_EQ(residual, 0U);
+        });
+        EXPECT_EQ(calls, 1U);
+        EXPECT_EQ(bus.lockCount, 1U);
+        EXPECT_EQ(bus.pcrByNode_[2], changed);
+    }
+}
+
+TEST(CMPConnectionTests, ManagedBroadcastContentionRetriesOnlyAfterMismatch) {
+    CMPBus bus;
+    CMPClient cmp(bus, bus, bus.routes);
+    const auto device = Device(bus.routes, 0xA, 2);
+    cmp.ConnectOPCRWithOwnership(device, 0, 0, [](CMPStatus status, MutationOwnership owner) {
+        EXPECT_EQ(status, CMPStatus::Success);
+        EXPECT_EQ(owner, MutationOwnership::Owned);
+    });
+    bus.pcrByNode_[2] |= 0x40000000U;
+    bus.conflictOnce = true;
+    unsigned calls = 0;
+    cmp.DisconnectOwnedOPCR(device, 0, [&](CMPStatus result, uint32_t residual) {
+        ++calls;
+        EXPECT_EQ(result, CMPStatus::Success);
+        EXPECT_EQ(residual, 0xc0008000U);
+    });
+    EXPECT_EQ(calls, 1U);
+    EXPECT_EQ(bus.lockCount, 3U);
+    EXPECT_EQ(bus.pcrByNode_[2], 0xc0008000U);
+    cmp.DisconnectOwnedOPCR(device, 0, [&](CMPStatus result, uint32_t) {
+        ++calls;
+        EXPECT_EQ(result, CMPStatus::Failed);
+    });
+    EXPECT_EQ(calls, 2U);
+    EXPECT_EQ(bus.lockCount, 3U);
 }
 
 } // namespace

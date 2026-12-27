@@ -179,10 +179,15 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--write-docs', action='store_true')
     parser.add_argument('--live', action='store_true')
+    parser.add_argument('--check-proposal-docs', action='store_true',
+                        help='Check status text for a proposal without claiming source parity')
     args = parser.parse_args()
     status = json.loads((ROOT / 'PROJECT-STATUS.json').read_text())
     validate_identities(status, *source_versions(ROOT), app_build=source_app_build(ROOT), release_channel=canonical_identity(ROOT)["channel"])
-    count = validate_manifest(ROOT, status)
+    if args.check_proposal_docs and (args.live or args.write_docs):
+        parser.error('Proposal checks cannot update or verify a published release')
+    if not args.check_proposal_docs:
+        count = validate_manifest(ROOT, status)
     block = status_block(status)
     for name in DOCS:
         path = ROOT / name; text = path.read_text()
@@ -190,6 +195,9 @@ def main():
         updated = re.sub(re.escape(START) + '.*?' + re.escape(END), lambda _: block, text, flags=re.S)
         if args.write_docs: path.write_text(updated)
         else: check(text == updated, 'Stale current status: ' + name)
+    if args.check_proposal_docs:
+        print('PASS: proposal identity and documentation only. Source parity pending integration.')
+        return
     if args.live: live_check(status)
     print(f'PASS: independent development/release identities; {count} source inputs; current documentation' + ('; live release' if args.live else ''))
 

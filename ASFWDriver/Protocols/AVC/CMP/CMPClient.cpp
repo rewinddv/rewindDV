@@ -140,6 +140,18 @@ void CMPClient::ConnectIPCR(const CMPDevice& device, uint8_t plugNum, uint8_t ch
             });
 }
 
+void CMPClient::DisconnectOwnedOPCR(const CMPDevice& device, uint8_t plugNum,
+                                    ManagedBreakCallback callback) {
+    const LeaseKey key{device.route, PCRDirection::kOutput, plugNum};
+    Lease lease{};
+    // A missing lease cannot authorize returning a managed IRM reservation.
+    if (!IsCurrent(device) || plugNum > kMaxPlugNumber || !BeginDisconnect(key, device, lease, true)) {
+        callback(CMPStatus::Failed, 0);
+        return;
+    }
+    AttemptDisconnect(key, lease, 0, std::move(callback));
+}
+
 void CMPClient::DisconnectOPCR(const CMPDevice& device, uint8_t plugNum, CMPCallback callback) {
     const LeaseKey key{device.route, PCRDirection::kOutput, plugNum};
     Lease lease{};
@@ -152,7 +164,9 @@ void CMPClient::DisconnectOPCR(const CMPDevice& device, uint8_t plugNum, CMPCall
         callback(CMPStatus::Success);
         return;
     }
-    AttemptDisconnect(key, lease, 0, std::move(callback));
+    AttemptDisconnect(key, lease, 0, [callback = std::move(callback)](CMPStatus status, uint32_t) {
+        callback(status);
+    });
 }
 
 void CMPClient::DisconnectIPCR(const CMPDevice& device, uint8_t plugNum, CMPCallback callback) {
@@ -165,7 +179,9 @@ void CMPClient::DisconnectIPCR(const CMPDevice& device, uint8_t plugNum, CMPCall
         callback(CMPStatus::Success);
         return;
     }
-    AttemptDisconnect(key, lease, 0, std::move(callback));
+    AttemptDisconnect(key, lease, 0, [callback = std::move(callback)](CMPStatus status, uint32_t) {
+        callback(status);
+    });
 }
 
 void CMPClient::InvalidateRoute(const Discovery::DeviceRouteToken& route) {
@@ -394,7 +410,7 @@ void CMPClient::AttemptConnectWithOwnership(const LeaseKey& key, const CMPDevice
                 desired = PCRBits::SetOverheadId(desired, OverheadIdForGapCount(busInfo_.GetGapCount()));
             }
             CompareSwap(device, PCRAddress(key.direction, key.plugNum), current, desired, speed,
-                [this, key, device, channel, speed, attempt, current,
+                [this, key, device, channel, speed, attempt, current, desired,
                  callback = std::move(callback)](CMPStatus status, uint32_t observed, Async::CompareSwapDisposition disposition) mutable {
                     if (disposition == Async::CompareSwapDisposition::NotAccepted) {
                         CompleteConnect(key, device, channel, status,
@@ -413,7 +429,7 @@ void CMPClient::AttemptConnectWithOwnership(const LeaseKey& key, const CMPDevice
                         CompleteConnect(key, device, channel, CMPStatus::Success,
                             [callback = std::move(callback)](CMPStatus completed) mutable {
                                 callback(completed, MutationOwnership::Owned);
-                            });
+                            }, desired);
                         return;
                     }
                     if (attempt + 1U >= kMaxCompareSwapAttempts) {
@@ -431,7 +447,7 @@ void CMPClient::AttemptConnectWithOwnership(const LeaseKey& key, const CMPDevice
 }
 
 void CMPClient::AttemptDisconnect(const LeaseKey& key, const Lease& lease, uint8_t attempt,
-                                  CMPCallback callback) {
+                                  ManagedBreakCallback callback) {
     const FW::FwSpeed speed = busInfo_.GetSpeed(FW::NodeId{static_cast<uint8_t>(lease.device.route.nodeId)});
     ReadQuadlet(lease.device, PCRAddress(key.direction, key.plugNum), speed,
                 [this, key, lease, speed, attempt, callback = std::move(callback)]
@@ -440,10 +456,13 @@ void CMPClient::AttemptDisconnect(const LeaseKey& key, const Lease& lease, uint8
             CompleteDisconnect(key, CMPStatus::Failed, std::move(callback));
             return;
         }
-        // Never decrement a PCR unless it still describes the exclusive lease
-        // that this client established in this generation.
+        // The VX2000 can assert broadcast during playback. Only the managed
+        // output path can account for residual bandwidth. Require the exact
+        // register we installed plus that single bit, including on CAS retry.
+        const bool managed = key.direction == PCRDirection::kOutput && lease.installedOPCR != 0;
         if (PCRBits::GetP2P(current) != 1 || PCRBits::GetChannel(current) != lease.channel ||
-            (current & PCRBits::kBcastMask) != 0) {
+            (managed ? (current & ~PCRBits::kBroadcastMask) != lease.installedOPCR
+                     : PCRBits::IsBroadcast(current))) {
             CompleteDisconnect(key, CMPStatus::Failed, std::move(callback));
             return;
         }
@@ -456,7 +475,8 @@ void CMPClient::AttemptDisconnect(const LeaseKey& key, const Lease& lease, uint8
                 return;
             }
             if (observed == current) {
-                CompleteDisconnect(key, CMPStatus::Success, std::move(callback));
+                CompleteDisconnect(key, CMPStatus::Success, std::move(callback),
+                                   PCRBits::IsBroadcast(current) ? PCRBits::SetP2P(current, 0) : 0);
                 return;
             }
             if (attempt + 1U >= kMaxCompareSwapAttempts) {
@@ -487,13 +507,15 @@ bool CMPClient::BeginConnect(const LeaseKey& key, const CMPDevice& device, uint8
     return true;
 }
 
-bool CMPClient::BeginDisconnect(const LeaseKey& key, const CMPDevice& device, Lease& outLease) {
+bool CMPClient::BeginDisconnect(const LeaseKey& key, const CMPDevice& device, Lease& outLease,
+                                bool requireManaged) {
     if (!lock_) {
         return false;
     }
     IOLockLock(lock_);
     const auto it = leases_.find(key);
-    if (it == leases_.end() || it->second.state != LeaseState::kConnected) {
+    if (it == leases_.end() || it->second.state != LeaseState::kConnected ||
+        (requireManaged && !it->second.installedOPCR)) {
         IOLockUnlock(lock_);
         return false;
     }
@@ -504,18 +526,20 @@ bool CMPClient::BeginDisconnect(const LeaseKey& key, const CMPDevice& device, Le
     }
     it->second.state = LeaseState::kDisconnecting;
     outLease = it->second;
+    if (!requireManaged) outLease.installedOPCR = 0;
     IOLockUnlock(lock_);
     return true;
 }
 
 void CMPClient::CompleteConnect(const LeaseKey& key, const CMPDevice& device, uint8_t channel,
-                                CMPStatus status, CMPCallback callback) {
+                                CMPStatus status, CMPCallback callback, uint32_t installedOPCR) {
     if (lock_) {
         IOLockLock(lock_);
         const auto it = leases_.find(key);
         if (it != leases_.end() && it->second.device.route == device.route &&
             it->second.channel == channel) {
             if (status == CMPStatus::Success) {
+                it->second.installedOPCR = installedOPCR;
                 it->second.state = LeaseState::kConnected;
             } else {
                 leases_.erase(it);
@@ -530,7 +554,8 @@ void CMPClient::CompleteConnect(const LeaseKey& key, const CMPDevice& device, ui
     callback(status);
 }
 
-void CMPClient::CompleteDisconnect(const LeaseKey& key, CMPStatus status, CMPCallback callback) {
+void CMPClient::CompleteDisconnect(const LeaseKey& key, CMPStatus status, ManagedBreakCallback callback,
+                                   uint32_t residualBroadcast) {
     if (lock_) {
         IOLockLock(lock_);
         const auto it = leases_.find(key);
@@ -543,7 +568,7 @@ void CMPClient::CompleteDisconnect(const LeaseKey& key, CMPStatus status, CMPCal
         }
         IOLockUnlock(lock_);
     }
-    callback(status);
+    callback(status, residualBroadcast);
 }
 
 void CMPClient::BreakBothConnections(const CMPDevice& device, uint8_t plugNum, CMPCallback callback) {

@@ -5,13 +5,20 @@ Report bugs and compatibility results through
 documentation changes through [pull requests](https://github.com/rewinddv/rewindDV/pulls).
 Use the same repository for source, downloads, reports and contributions.
 
+Fork this repository, create a branch in your fork, and open a pull request
+against `main`. No collaborator invitation is required. Use a commit email
+associated with your GitHub account, such as your GitHub noreply address.
+Maintainers preserve the contributor's authorship and handle build numbers,
+signing, and publication metadata. Leave the source manifest and release
+status unchanged for an ordinary code contribution.
+
 Prefer small changes supported by a concrete production path and reproduced
 failure. Preserve original received bytes, unknown identity and continuity, and
 the distinction between synthetic tests and physical qualification. Include a
 focused regression where relevant and record what ran, failed or remains untested.
 See [BUILDING](BUILDING.md) and [TESTING](TESTING.md).
 
-For reports, include the app alpha version, driver build, anonymized hardware
+For reports, include the app version and release channel, driver build, anonymized hardware
 route, expected/actual result and sanitized reproduction steps. Use the
 [test-report template](TEST-REPORT.md). Do not post support ZIPs, raw logs, footage,
 personal paths or device identifiers. Inspect attachments under [PRIVACY](PRIVACY.md)

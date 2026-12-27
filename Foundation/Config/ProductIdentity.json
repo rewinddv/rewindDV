@@ -1,12 +1,6 @@
 {
-  "product_version": "0.1.25",
+  "product_version": "0.1.26",
   "channel": "beta",
-  "app_build": 215,
-  "driver_build": 205,
-  "driver_reuse": {
-    "product_version": "0.1.24",
-    "channel": "beta",
-    "source_revision": "a301fcc63a76e98689c7d33e4baf11a09f47c36a",
-    "bundle_manifest_sha256": "8d6524f097750dd5a0cd89e1a348c0f081275a6a557f1d45d54cff39b2e8909e"
-  }
+  "app_build": 216,
+  "driver_build": 206
 }

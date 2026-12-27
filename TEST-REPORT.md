@@ -1,3 +1,18 @@
+# Beta 0.1.26 development validation
+
+The offline VX2000 regression reproduces the register transition reported by
+[@ayooo1](https://github.com/ayooo1). It confirms the exact compare and swap,
+retention of the channel and bandwidth while broadcast persists, and release
+after a matching clear observation. A second simulated session reached Active
+and stopped. Additional cases cover input plugs, mismatched leases, lost
+responses, reset ordering, owner close and a changed resource manager.
+The package passed 597 Swift Testing cases and 14 XCTest cases.
+
+Hardware follow-up should record the order of tape STOP and capture STOP,
+whether broadcast clears, and whether a second capture reaches Active and
+stops. Share a sanitized summary only. The offline results establish no
+physical VX2000 compatibility or signed release.
+
 # Beta 0.1.25 software validation
 
 App215 retains signed Driver205 from the Beta 0.1.24 source. The package suite passed

@@ -115,6 +115,7 @@ public:
     [[nodiscard]] uint8_t GetIRMNodeID() const { return irmNodeId_; }
 
     [[nodiscard]] Generation GetGeneration() const { return generation_; }
+    [[nodiscard]] uint64_t GetRouteEpoch() const { return routeEpoch_; }
 
 private:
     struct ChannelLockState;

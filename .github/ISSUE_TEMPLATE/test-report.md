@@ -1,7 +1,7 @@
 ---
-name: Alpha test report
+name: Compatibility test report
 about: Sanitized compatibility, success or bug report (no private logs)
-title: "[Alpha test] "
+title: "[Test report] "
 ---
 
 **Privacy:** Do not attach support ZIPs, logs, footage, personal paths, serial

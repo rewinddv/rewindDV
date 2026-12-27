@@ -1,5 +1,23 @@
 # Development and releases
 
+## Beta 0.1.26 development source — App216 / Driver206
+
+Thanks to [Ayo Osonowo (@ayooo1)](https://github.com/ayooo1) for diagnosing
+the Sony DCR-VX2000 STOP failure and contributing the disconnect fix and
+two regression tests in [PR #5](https://github.com/rewinddv/rewindDV/pull/5).
+
+Driver206 can now remove its own point-to-point connection when a camera
+also asserts broadcast. It preserves the camera's broadcast flag and holds
+the FireWire channel and bandwidth until a read confirms the flag cleared
+on the same plug. A bus reset invalidates the old reservation. The change
+is limited to a matching managed output connection.
+
+If the broadcast persists beyond the app's 30-second cleanup deadline, the
+app still locks the session and treats the capture as incomplete. Keep the
+original capture folder. See [interrupted DV recovery](README.md#recover-an-interrupted-dv-capture).
+This is a source update with offline tests. The signed Beta 0.1.25 download
+still contains Driver205 and does not include this change.
+
 ## Beta 0.1.25 — App215 / retained Driver205
 
 The [engineering prerelease](https://github.com/rewinddv/rewindDV/releases/tag/beta-0.1.25)

@@ -10,7 +10,7 @@ import sys
 sys.dont_write_bytecode = True
 import product_identity as p
 
-EXPECTED = {'product_version': '0.1.25', 'channel': 'beta', 'app_build': 215, 'driver_build': 205, 'driver_reuse': {'product_version': '0.1.24', 'channel': 'beta', 'source_revision': 'a301fcc63a76e98689c7d33e4baf11a09f47c36a', 'bundle_manifest_sha256': '8d6524f097750dd5a0cd89e1a348c0f081275a6a557f1d45d54cff39b2e8909e'}}
+EXPECTED = {'product_version': '0.1.26', 'channel': 'beta', 'app_build': 216, 'driver_build': 206}
 HISTORY = [{'product_version':'0.1.4', 'app_build':194, 'driver_build':197}]
 BASE = {'product_version':'0.1.9','channel':'beta','app_build':199,'driver_build':202}
 
@@ -78,24 +78,30 @@ class IdentityTests(unittest.TestCase):
     def bundle(self, root):
         app = root/'RewindDV.app'; driver=app/'Contents/Library/SystemExtensions/net.rewinddigital.RewindDV.Driver.dext'
         driver.mkdir(parents=True); (app/'Contents/MacOS').mkdir()
-        a={'CFBundleIdentifier':'net.rewinddigital.RewindDV','CFBundleShortVersionString':'0.1.25','CFBundleVersion':'215','RewindDVAlphaVersion':'0.1.25','RewindDVProductVersion':'0.1.25','RewindDVReleaseChannel':'beta','RewindDVRequiredDriverBuild':'205','RewindDVRequiredDriverVersion':'0.1.24'}
-        d={'CFBundleIdentifier':'net.rewinddigital.RewindDV.Driver','CFBundleShortVersionString':'0.1.24','CFBundleVersion':'205','IOKitPersonalities':{'RewindDVFoundationController':{'FoundationBuildNumber':'205'}}}
+        a={'CFBundleIdentifier':'net.rewinddigital.RewindDV','CFBundleShortVersionString':'0.1.26','CFBundleVersion':'216','RewindDVAlphaVersion':'0.1.26','RewindDVProductVersion':'0.1.26','RewindDVReleaseChannel':'beta','RewindDVRequiredDriverBuild':'206','RewindDVRequiredDriverVersion':'0.1.26'}
+        d={'CFBundleIdentifier':'net.rewinddigital.RewindDV.Driver','CFBundleShortVersionString':'0.1.26','CFBundleVersion':'206','IOKitPersonalities':{'RewindDVFoundationController':{'FoundationBuildNumber':'206'}}}
         (app/'Contents/Info.plist').write_bytes(plistlib.dumps(a));(driver/'Info.plist').write_bytes(plistlib.dumps(d))
         (app/'Contents/MacOS/RewindDV').write_bytes(b'app fixture');(driver/'net.rewinddigital.RewindDV.Driver').write_bytes(b'driver fixture')
         return app,a
     def test_actual_bundle_contract(self):
         with tempfile.TemporaryDirectory() as tmp:
             app,a=self.bundle(Path(tmp));identity=copy.deepcopy(EXPECTED)
-            driver=app/'Contents/Library/SystemExtensions/net.rewinddigital.RewindDV.Driver.dext'
-            import driver_reuse
-            with self.assertRaises(ValueError): p.bundle_identity(app, identity)
-            identity['driver_reuse']['bundle_manifest_sha256'] = driver_reuse.bundle_manifest_digest(driver)
             result=p.bundle_identity(app,identity)
-            self.assertEqual(result['package_name'],'rewindDV-beta-0.1.25-App215-Driver205.zip')
+            self.assertEqual(result['package_name'],'rewindDV-beta-0.1.26-App216-Driver206.zip')
             for key,bad in [('RewindDVRequiredDriverBuild','194'),('CFBundleShortVersionString','0.1.0'),('CFBundleVersion','195'),('RewindDVReleaseChannel','alpha')]:
                 with self.subTest(key=key):
                     (app/'Contents/Info.plist').write_bytes(plistlib.dumps(dict(a,**{key:bad})))
                     with self.assertRaises(ValueError): p.bundle_identity(app,identity)
+    def test_reused_bundle_requires_exact_digest(self):
+        import driver_reuse
+        with tempfile.TemporaryDirectory() as tmp:
+            app,_=self.bundle(Path(tmp))
+            driver=app/'Contents/Library/SystemExtensions/net.rewinddigital.RewindDV.Driver.dext'
+            reuse=dict(EXPECTED,source_revision='a'*40,bundle_manifest_sha256='b'*64)
+            identity=dict(EXPECTED,driver_reuse=reuse)
+            with self.assertRaises(ValueError): p.bundle_identity(app,identity)
+            reuse['bundle_manifest_sha256']=driver_reuse.bundle_manifest_digest(driver)
+            p.bundle_identity(app,identity)
     def test_generated_drift(self):
         with tempfile.TemporaryDirectory() as tmp:
             root=Path(tmp);(root/p.CONFIG).mkdir(parents=True)
