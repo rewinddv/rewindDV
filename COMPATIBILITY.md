@@ -9,7 +9,7 @@ Runtime observations on macOS 26.6.2 and 27.0.1 are bounded to the recorded buil
 <!-- project-status:start -->
 **Current development:** rewindDV 0.1.25 (Beta). App build 215; driver build 205. [Reviewed public source](https://github.com/rewinddv/rewindDV/tree/c28df10b55eda6d262ed5caa96eba0928e8c40c0).
 
-**Latest public download:** [Beta 0.1.23 / Driver B204](https://github.com/rewinddv/rewindDV/releases/tag/beta-0.1.23) — engineering prerelease, Developer ID-signed and notarized. App build 213 includes the matching driver. Use normal macOS approval; no SIP change is required. Offline playback, Surgery and inspection require no driver activation. Hardware qualification remains bounded.
+**Latest public download:** [Beta 0.1.25 / Driver B205](https://github.com/rewinddv/rewindDV/releases/tag/beta-0.1.25) — engineering prerelease, Developer ID-signed and notarized. App build 215 retains Driver B205 (driver version 0.1.24) unchanged. Use normal macOS approval; no SIP change is required. Offline playback, Surgery and inspection require no driver activation. See the [hardware test limits](COMPATIBILITY.md) for this build.
 
 Development source and downloads have separate identities and qualification. Application versions and driver builds advance independently. [Machine-readable status](PROJECT-STATUS.json).
 <!-- project-status:end -->

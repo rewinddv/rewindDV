@@ -7,7 +7,10 @@ App215 retains signed Driver205 from the Beta 0.1.24 source. The package suite p
 Synthetic PAL and NTSC recordings with two frames recovered both frames byte
 for byte after a delayed write. A simulated failure to synchronize the second
 write recovered only the first frame and excluded the remaining record bytes.
-The monitor displayed its STOP warning before completing the interrupted save.
+An isolated SwiftUI monitor fixture rendered the physical STOP warning while
+checkpointing was still in progress, then showed the recovery instructions.
+The downloaded signed package passed signature, profile, notarization ticket,
+Gatekeeper and distribution checks. The full installed-app UI remains untested.
 These tests do not qualify actual FireWire cleanup, device activation, capture
 continuity or physical compatibility.
 

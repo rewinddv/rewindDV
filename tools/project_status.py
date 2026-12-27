@@ -77,7 +77,7 @@ def status_block(status):
         download = (f"**Latest public download:** [{download_channel} {r['application_version']} / Driver B{r['driver_build']}]"
                     f"({status['links']['release']}) — engineering prerelease, Developer ID-signed and notarized. "
                     + driver_scope + "Use normal macOS approval; no SIP change is required. "
-                    "Offline playback, Surgery and inspection require no driver activation. Hardware qualification remains bounded.\n\n")
+                    "Offline playback, Surgery and inspection require no driver activation. See the [hardware test limits](COMPATIBILITY.md) for this build.\n\n")
     elif r.get('offline_only', False):
         download = (f"**Latest public download:** [{download_channel} {r['application_version']} offline-only / app build {r['application_build']}]"
                     f"({status['links']['release']}) — engineering prerelease, ad-hoc signed and not notarized. "
