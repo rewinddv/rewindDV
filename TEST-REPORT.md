@@ -1,3 +1,14 @@
+# Beta 0.1.27 offline validation
+
+The reviewed source passed 614 Swift Testing and 14 XCTest cases. Synthetic
+tests covered NTSC and PAL, repeated and conflicting pictures, encoded audio
+and independent verification of derivative bytes. The 4,097-record benchmark
+opened a verified tape map in about 148 ms versus 299 ms previously on the
+test Mac. The comparison used a warm file cache and all 17 pages matched.
+
+No physical playback, capture or recovery improvement has been established.
+Hardware tests and mixed installed driver combinations remain pending.
+
 # Beta 0.1.26 software and distribution validation
 
 The offline VX2000 regression reproduces the register transition reported by

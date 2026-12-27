@@ -1,5 +1,14 @@
 # Development and releases
 
+## Beta 0.1.27 development source — App217 / Driver207
+
+Check slow-forward support without starting tape movement. An attended trial
+requires separate confirmation. Compare compressed DV and encoded audio,
+review candidate changes, and export a separate derivative with a record of
+each decision. Tape Evidence Maps also open faster on the synthetic benchmark.
+See the [operator guide](Foundation/Docs/VariableSpeedRecovery.md). No physical
+deck or recovery advantage has been qualified.
+
 ## Beta 0.1.26 — App216 / Driver206
 
 Thanks to [Ayo Osonowo (@ayooo1)](https://github.com/ayooo1) for diagnosing
@@ -71,7 +80,7 @@ This host-only update fixes two inspector and file-opening issues: Capture and P
 This is a software/UI update only. It does not add physical capture qualification. PAL and whole-tape results remain tied to the earlier builds listed in [COMPATIBILITY.md](COMPATIBILITY.md#successful-pal-and-whole-tape-captures).
 
 <!-- project-status:start -->
-**Current development:** rewindDV 0.1.26 (Beta). App build 216; driver build 206. [Reviewed public source](https://github.com/rewinddv/rewindDV/tree/bc1bd6175a197eaae369873f086c229e18424b17).
+**Current development:** rewindDV 0.1.27 (Beta). App build 217; driver build 207. [Reviewed public source](https://github.com/rewinddv/rewindDV/tree/0e1e8470acf19bbfebc228fc30d339eac6205bc0).
 
 **Latest public download:** [Beta 0.1.26 / Driver B206](https://github.com/rewinddv/rewindDV/releases/tag/beta-0.1.26) — engineering prerelease, Developer ID-signed and notarized. App build 216 includes the matching driver. Use normal macOS approval; no SIP change is required. Offline playback, Surgery and inspection require no driver activation. See the [hardware test limits](COMPATIBILITY.md) for this build.
 

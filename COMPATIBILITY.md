@@ -7,7 +7,7 @@ Apple silicon only. macOS 26 Tahoe or macOS 27 Golden Gate is required. Older ma
 Runtime observations on macOS 26.6.2 and 27.0.1 are bounded to the recorded builds and workflows. These requirements do not imply universal deck or adapter qualification.
 
 <!-- project-status:start -->
-**Current development:** rewindDV 0.1.26 (Beta). App build 216; driver build 206. [Reviewed public source](https://github.com/rewinddv/rewindDV/tree/bc1bd6175a197eaae369873f086c229e18424b17).
+**Current development:** rewindDV 0.1.27 (Beta). App build 217; driver build 207. [Reviewed public source](https://github.com/rewinddv/rewindDV/tree/0e1e8470acf19bbfebc228fc30d339eac6205bc0).
 
 **Latest public download:** [Beta 0.1.26 / Driver B206](https://github.com/rewinddv/rewindDV/releases/tag/beta-0.1.26) — engineering prerelease, Developer ID-signed and notarized. App build 216 includes the matching driver. Use normal macOS approval; no SIP change is required. Offline playback, Surgery and inspection require no driver activation. See the [hardware test limits](COMPATIBILITY.md) for this build.
 
@@ -22,6 +22,13 @@ The capture and playback inspectors show every observed pack using a classifier/
 
 Historical PAL captures, a completed whole-tape NTSC workflow and later reconnect/reread/idle observations retain their actual tested-build scope. The exact App213/Driver204 binaries in Beta 0.1.23 have bounded Sony STOP, capture reentry, finalized capture and saved-playback evidence. Watchdog recoveries, CIP discontinuities, incomplete frames and unexplained startup delay remain recorded; pristine continuity and endurance are not qualified.
 
+
+## Beta 0.1.27 — variable-speed DV
+
+App217 and Driver207 require separate checks for each deck, tape format and
+speed request. The Sony HVR-M15U, HVR-M25AJ and JVC BR-DV600U remain
+untested on this build. See the [qualification matrix](Foundation/Docs/VariableSpeedRecovery.md#bench-matrix-and-falsification).
+Native DV recovery excludes HDV and uncertain conversions.
 
 ## Beta 0.1.26 — Sony DCR-VX2000
 

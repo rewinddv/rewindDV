@@ -20,12 +20,20 @@ application and driver source, engineering downloads, documentation, issues and
 contributions. Visit [rewinddv.com](https://rewinddv.com) for the project website.
 
 <!-- project-status:start -->
-**Current development:** rewindDV 0.1.26 (Beta). App build 216; driver build 206. [Reviewed public source](https://github.com/rewinddv/rewindDV/tree/bc1bd6175a197eaae369873f086c229e18424b17).
+**Current development:** rewindDV 0.1.27 (Beta). App build 217; driver build 207. [Reviewed public source](https://github.com/rewinddv/rewindDV/tree/0e1e8470acf19bbfebc228fc30d339eac6205bc0).
 
 **Latest public download:** [Beta 0.1.26 / Driver B206](https://github.com/rewinddv/rewindDV/releases/tag/beta-0.1.26) — engineering prerelease, Developer ID-signed and notarized. App build 216 includes the matching driver. Use normal macOS approval; no SIP change is required. Offline playback, Surgery and inspection require no driver activation. See the [hardware test limits](COMPATIBILITY.md) for this build.
 
 Development source and downloads have separate identities and qualification. Application versions and driver builds advance independently. [Machine-readable status](PROJECT-STATUS.json).
 <!-- project-status:end -->
+
+## Compare variable-speed rereads
+
+The [experimental recovery guide](Foundation/Docs/VariableSpeedRecovery.md)
+covers checking a deck without moving tape, comparing normal and slower
+passes, and reviewing picture and sound independently. Try saved DV files
+first. Keep every original. A repeated picture or a cleaner error flag
+alone cannot prove recovery.
 
 ## Recover an interrupted DV capture
 
