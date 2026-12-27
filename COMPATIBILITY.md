@@ -9,7 +9,7 @@ Runtime observations on macOS 26.6.2 and 27.0.1 are bounded to the recorded buil
 <!-- project-status:start -->
 **Current development:** rewindDV 0.1.26 (Beta). App build 216; driver build 206. [Reviewed public source](https://github.com/rewinddv/rewindDV/tree/bc1bd6175a197eaae369873f086c229e18424b17).
 
-**Latest public download:** [Beta 0.1.25 / Driver B205](https://github.com/rewinddv/rewindDV/releases/tag/beta-0.1.25) — engineering prerelease, Developer ID-signed and notarized. App build 215 retains Driver B205 (driver version 0.1.24) unchanged. Use normal macOS approval; no SIP change is required. Offline playback, Surgery and inspection require no driver activation. See the [hardware test limits](COMPATIBILITY.md) for this build.
+**Latest public download:** [Beta 0.1.26 / Driver B206](https://github.com/rewinddv/rewindDV/releases/tag/beta-0.1.26) — engineering prerelease, Developer ID-signed and notarized. App build 216 includes the matching driver. Use normal macOS approval; no SIP change is required. Offline playback, Surgery and inspection require no driver activation. See the [hardware test limits](COMPATIBILITY.md) for this build.
 
 Development source and downloads have separate identities and qualification. Application versions and driver builds advance independently. [Machine-readable status](PROJECT-STATUS.json).
 <!-- project-status:end -->
@@ -23,7 +23,7 @@ The capture and playback inspectors show every observed pack using a classifier/
 Historical PAL captures, a completed whole-tape NTSC workflow and later reconnect/reread/idle observations retain their actual tested-build scope. The exact App213/Driver204 binaries in Beta 0.1.23 have bounded Sony STOP, capture reentry, finalized capture and saved-playback evidence. Watchdog recoveries, CIP discontinuities, incomplete frames and unexplained startup delay remain recorded; pristine continuity and endurance are not qualified.
 
 
-## Beta 0.1.26 development — Sony DCR-VX2000
+## Beta 0.1.26 — Sony DCR-VX2000
 
 The [VX2000 report](https://github.com/rewinddv/rewindDV/issues/4) describes
 a physical capture on Driver204. Driver206 passed simulated STOP and

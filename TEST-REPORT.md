@@ -1,4 +1,4 @@
-# Beta 0.1.26 development validation
+# Beta 0.1.26 software and distribution validation
 
 The offline VX2000 regression reproduces the register transition reported by
 [@ayooo1](https://github.com/ayooo1). It confirms the exact compare and swap,
@@ -8,10 +8,16 @@ and stopped. Additional cases cover input plugs, mismatched leases, lost
 responses, reset ordering, owner close and a changed resource manager.
 The package passed 597 Swift Testing cases and 14 XCTest cases.
 
-Hardware follow-up should record the order of tape STOP and capture STOP,
-whether broadcast clears, and whether a second capture reaches Active and
-stops. Share a sanitized summary only. The offline results establish no
-physical VX2000 compatibility or signed release.
+The freshly signed app, Driver206 and CLI matched the Apple notarization
+tickets after extraction from the public download. The app passed Gatekeeper
+and distribution assessment. All four GitHub assets matched the reviewed
+candidate. The software checks included 15 CMP cases and receive lifecycle
+tests with AddressSanitizer and UndefinedBehaviorSanitizer.
+
+A physical VX2000 test still needs to establish the order of tape STOP and
+capture STOP, when broadcast clears and whether a second capture can finish
+without a restart. Driver activation and physical capture remain unverified.
+Share a sanitized summary only.
 
 # Beta 0.1.25 software validation
 

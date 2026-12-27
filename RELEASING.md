@@ -1,10 +1,11 @@
 # Full signed release workflow
 
-Beta 0.1.26 development changes the driver implementation. App216 and
-Driver206 need a full archive and fresh signing before distribution.
-The latest downloadable [Beta 0.1.25](https://github.com/rewinddv/rewindDV/releases/tag/beta-0.1.25)
-retains its signed Driver205 from [0.1.24 source](https://github.com/rewinddv/rewindDV/tree/a301fcc63a76e98689c7d33e4baf11a09f47c36a).
-Keep that release and its driver receipt unchanged. Verify the system
+[Beta 0.1.26](https://github.com/rewinddv/rewindDV/releases/tag/beta-0.1.26)
+ships App216 and Driver206 from the same public source. Both were signed
+in a fresh archive. Beta 0.1.25 remains available with the original signed
+Driver205 and its separate receipt.
+
+Verify the system
 toolchain with `xcode-select -p` and `xcodebuild -version` before release checks.
 `Foundation/Config/ProductIdentity.json` defines the version, channel and independent
 component builds. Reuse a signed driver only when an explicit reuse reservation

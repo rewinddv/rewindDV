@@ -1,6 +1,6 @@
 # Development and releases
 
-## Beta 0.1.26 development source — App216 / Driver206
+## Beta 0.1.26 — App216 / Driver206
 
 Thanks to [Ayo Osonowo (@ayooo1)](https://github.com/ayooo1) for diagnosing
 the Sony DCR-VX2000 STOP failure and contributing the disconnect fix and
@@ -15,8 +15,11 @@ is limited to a matching managed output connection.
 If the broadcast persists beyond the app's 30-second cleanup deadline, the
 app still locks the session and treats the capture as incomplete. Keep the
 original capture folder. See [interrupted DV recovery](README.md#recover-an-interrupted-dv-capture).
-This is a source update with offline tests. The signed Beta 0.1.25 download
-still contains Driver205 and does not include this change.
+
+The [signed and notarized download](https://github.com/rewinddv/rewindDV/releases/tag/beta-0.1.26)
+includes the app, Driver206 and CLI. Follow the [installation guide](INSTALL.md)
+and confirm that Diagnostics reports Driver B206. Simulations covered a second
+capture. Physical VX2000 verification is still pending.
 
 ## Beta 0.1.25 — App215 / retained Driver205
 
@@ -70,7 +73,7 @@ This is a software/UI update only. It does not add physical capture qualificatio
 <!-- project-status:start -->
 **Current development:** rewindDV 0.1.26 (Beta). App build 216; driver build 206. [Reviewed public source](https://github.com/rewinddv/rewindDV/tree/bc1bd6175a197eaae369873f086c229e18424b17).
 
-**Latest public download:** [Beta 0.1.25 / Driver B205](https://github.com/rewinddv/rewindDV/releases/tag/beta-0.1.25) — engineering prerelease, Developer ID-signed and notarized. App build 215 retains Driver B205 (driver version 0.1.24) unchanged. Use normal macOS approval; no SIP change is required. Offline playback, Surgery and inspection require no driver activation. See the [hardware test limits](COMPATIBILITY.md) for this build.
+**Latest public download:** [Beta 0.1.26 / Driver B206](https://github.com/rewinddv/rewindDV/releases/tag/beta-0.1.26) — engineering prerelease, Developer ID-signed and notarized. App build 216 includes the matching driver. Use normal macOS approval; no SIP change is required. Offline playback, Surgery and inspection require no driver activation. See the [hardware test limits](COMPATIBILITY.md) for this build.
 
 Development source and downloads have separate identities and qualification. Application versions and driver builds advance independently. [Machine-readable status](PROJECT-STATUS.json).
 <!-- project-status:end -->
