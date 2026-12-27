@@ -1,6 +1,6 @@
 # Development and releases
 
-## Beta 0.1.27 development source — App217 / Driver207
+## Beta 0.1.27 — App217 / Driver207
 
 Check slow-forward support without starting tape movement. An attended trial
 requires separate confirmation. Compare compressed DV and encoded audio,
@@ -82,7 +82,7 @@ This is a software/UI update only. It does not add physical capture qualificatio
 <!-- project-status:start -->
 **Current development:** rewindDV 0.1.27 (Beta). App build 217; driver build 207. [Reviewed public source](https://github.com/rewinddv/rewindDV/tree/0e1e8470acf19bbfebc228fc30d339eac6205bc0).
 
-**Latest public download:** [Beta 0.1.26 / Driver B206](https://github.com/rewinddv/rewindDV/releases/tag/beta-0.1.26) — engineering prerelease, Developer ID-signed and notarized. App build 216 includes the matching driver. Use normal macOS approval; no SIP change is required. Offline playback, Surgery and inspection require no driver activation. See the [hardware test limits](COMPATIBILITY.md) for this build.
+**Latest public download:** [Beta 0.1.27 / Driver B207](https://github.com/rewinddv/rewindDV/releases/tag/beta-0.1.27) — engineering prerelease, Developer ID-signed and notarized. App build 217 includes the matching driver. Use normal macOS approval; no SIP change is required. Offline playback, Surgery and inspection require no driver activation. See the [hardware test limits](COMPATIBILITY.md) for this build.
 
 Development source and downloads have separate identities and qualification. Application versions and driver builds advance independently. [Machine-readable status](PROJECT-STATUS.json).
 <!-- project-status:end -->

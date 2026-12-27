@@ -1,9 +1,9 @@
 # Full signed release workflow
 
-[Beta 0.1.26](https://github.com/rewinddv/rewindDV/releases/tag/beta-0.1.26)
-ships App216 and Driver206 from the same public source. Both were signed
-in a fresh archive. Beta 0.1.25 remains available with the original signed
-Driver205 and its separate receipt.
+[Beta 0.1.27](https://github.com/rewinddv/rewindDV/releases/tag/beta-0.1.27)
+includes App217, Driver207 and the native CLI. The app and extension were
+signed together from the reviewed source. The earlier signed 0.1.26 release
+remains available with App216 and Driver206.
 
 Verify the system
 toolchain with `xcode-select -p` and `xcodebuild -version` before release checks.

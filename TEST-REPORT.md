@@ -6,6 +6,10 @@ and independent verification of derivative bytes. The 4,097-record benchmark
 opened a verified tape map in about 148 ms versus 299 ms previously on the
 test Mac. The comparison used a warm file cache and all 17 pages matched.
 
+The public ZIP matched its published hash. Its extracted files matched the
+reviewed manifest. Developer ID, profile and ticket checks passed for the
+app and its driver. The signed CLI advertised 78 MCP tools.
+
 No physical playback, capture or recovery improvement has been established.
 Hardware tests and mixed installed driver combinations remain pending.
 

@@ -4,9 +4,10 @@ Use Xcode 27 and its installed Apple SDKs on macOS. Preserve the project's
 per-target architectures and deployment settings. The app deployment floor is
 macOS 26.0; that setting alone is not a qualification claim for every OS release.
 
-[Beta 0.1.26](https://github.com/rewinddv/rewindDV/releases/tag/beta-0.1.26)
-builds App216 and Driver206 together. The unsigned compile below covers the
-embedded driver. The public package includes both signed components and the CLI.
+[Beta 0.1.27](https://github.com/rewinddv/rewindDV/releases/tag/beta-0.1.27)
+includes App217, Driver207 and the native CLI. The app and extension were
+signed together from the reviewed source. The earlier signed 0.1.26 release
+remains available with App216 and Driver206.
 
 Clone `https://github.com/rewinddv/rewindDV.git` and run from its root.
 The automatic source archives on historical LAB release tags are hub snapshots;
