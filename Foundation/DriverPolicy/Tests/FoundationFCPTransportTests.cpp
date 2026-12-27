@@ -834,6 +834,23 @@ void TestCapabilityProbeRejectsBusyWithoutBusWrite() {
 } // namespace
 
 int main() {
+    for (bool sawMatchingReply : {false, true}) {
+        unsigned completed = 0;
+        Fixture fixture;
+        auto first = fixture.transport->SubmitCommand(PlayCommand(), [&](FCPStatus status, const FCPFrame&) {
+            assert(status == FCPStatus::kTransportError);
+            ++completed;
+        }, FoundationPolicy());
+        assert(first.IsValid());
+        constexpr std::array<uint8_t, 4> accepted{0x09, 0x20, 0xc3, 0x75};
+        if (sawMatchingReply) fixture.transport->OnFCPResponse(3, 7, accepted, false);
+        assert(fixture.bus.CompleteNextWrite(AsyncStatus::kBusyRetryExhausted));
+        assert(completed == 1);
+        assert(fixture.transport->CopyUncertainResponseEvidence().admissionFenced == sawMatchingReply);
+        const auto next = fixture.transport->SubmitCommand(PlayCommand(), [](FCPStatus, const FCPFrame&) {}, FoundationPolicy());
+        assert(next.IsValid() != sawMatchingReply);
+    }
+
     TestRejectIfBusyAndRouteEvidence();
     TestExpectedRouteMismatchNeverReachesBus();
     TestClassifierAndBoundedInterim();

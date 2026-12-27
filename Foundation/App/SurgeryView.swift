@@ -162,8 +162,8 @@ struct SurgeryView: View {
       }.padding(16).background(accent.opacity(0.07), in: RoundedRectangle(cornerRadius: 12))
         .disabled(model.busy || model.choosing)
       LazyVGrid(columns: [GridItem(.adaptive(minimum: 210, maximum: 310), spacing: 14)], spacing: 14) {
-        ForEach(Array(clip.segments.enumerated()), id: \.element.id) { index, segment in
-          segmentCard(segment, index: index, clip: clip)
+        ForEach(clip.segments.indices, id: \.self) { index in
+          segmentCard(clip.segments[index], index: index, clip: clip)
         }
       }.disabled(model.busy || model.choosing)
     }
@@ -208,13 +208,7 @@ struct SurgeryView: View {
 private struct SurgeryTimeline: View {
   @ObservedObject var model: SurgeryModel
   let clip: DVSurgeryClip
-  @State private var hover: Int?
-  @State private var pointerX: CGFloat = 0
   private func fraction(_ frame: Int) -> Double { clip.seconds(frame) / clip.timeline.durationSeconds }
-  private func segment(at x: CGFloat, width: CGFloat) -> Int {
-    let time = min(1, max(0, x / max(1, width))) * clip.timeline.durationSeconds
-    return clip.segments.lastIndex { clip.seconds($0.first) <= time } ?? 0
-  }
   var body: some View {
     VStack(alignment: .leading, spacing: 10) {
       HStack {
@@ -227,56 +221,41 @@ private struct SurgeryTimeline: View {
         let width = geometry.size.width
         ZStack(alignment: .leading) {
           RoundedRectangle(cornerRadius: 9).fill(.primary.opacity(0.04))
-          ForEach(Array(clip.segments.enumerated()), id: \.element.id) { index, item in
-            let left = fraction(item.first) * width, span = (fraction(item.end) - fraction(item.first)) * width
-            let color = item.format.contains("PAL") ? Color.teal : Color.indigo
-            Rectangle().fill(color.opacity(index % 2 == 0 ? 0.8 : 0.6))
-              .overlay(alignment: .leading) { Rectangle().fill(.white.opacity(0.6)).frame(width: 1) }
-              .overlay {
-                if span > 65 { Text("\(index + 1) · \(item.format.contains("PAL") ? "PAL" : "NTSC")").font(.caption.bold()).foregroundStyle(.white).lineLimit(1) }
+          Canvas { context, size in
+            for (index, segment) in clip.segments.enumerated() {
+              let left = fraction(segment.first) * size.width
+              let span = (fraction(segment.end) - fraction(segment.first)) * size.width
+              let pal = segment.format.contains("PAL")
+              let color = pal ? Color.teal : Color.indigo
+              let rect = CGRect(x: left, y: 0, width: max(1, span), height: size.height)
+              context.fill(Path(rect), with: .color(color.opacity(index.isMultiple(of: 2) ? 0.8 : 0.6)))
+              context.fill(Path(CGRect(x: left, y: 0, width: 1, height: size.height)), with: .color(.white.opacity(0.6)))
+              if span > 65 {
+                let label = Text("\(index + 1) · \(pal ? "PAL" : "NTSC")").font(.caption.bold()).foregroundStyle(.white)
+                context.draw(label, at: CGPoint(x: rect.midX, y: rect.midY))
               }
-              .frame(width: max(1, span), height: 56).offset(x: left)
-          }
-          Rectangle().fill(.black.opacity(0.3)).frame(width: fraction(model.first) * width, height: 56).allowsHitTesting(false)
-          Rectangle().fill(.black.opacity(0.3)).frame(width: (1 - fraction(model.end)) * width, height: 56).offset(x: fraction(model.end) * width).allowsHitTesting(false)
-          ForEach(clip.segments.filter { model.selectedSegments.contains($0.id) }) { item in
-            Rectangle().fill(.white).frame(width: max(2, (fraction(item.end) - fraction(item.first)) * width), height: 4)
-              .offset(x: fraction(item.first) * width, y: 23).allowsHitTesting(false)
-          }
+            }
+            let first = fraction(model.first) * size.width
+            let end = fraction(model.end) * size.width
+            context.fill(Path(CGRect(x: 0, y: 0, width: first, height: size.height)), with: .color(.black.opacity(0.3)))
+            context.fill(Path(CGRect(x: end, y: 0, width: size.width - end, height: size.height)), with: .color(.black.opacity(0.3)))
+            for segment in clip.segments where model.selectedSegments.contains(segment.id) {
+              let left = fraction(segment.first) * size.width
+              let span = fraction(segment.end) * size.width - left
+              context.fill(Path(CGRect(x: left, y: size.height / 2 + 21, width: max(2, span), height: 4)), with: .color(.white))
+            }
+          }.frame(height: 56)
           RoundedRectangle(cornerRadius: 4).stroke(.white, lineWidth: 2)
             .frame(width: max(2, (fraction(model.end) - fraction(model.first)) * width), height: 60)
             .offset(x: fraction(model.first) * width).allowsHitTesting(false)
-          .onChange(of: geometry.size) { _, _ in hover = nil }
-      }.frame(height: 60).contentShape(Rectangle())
+        }.frame(height: 60).contentShape(Rectangle())
           .overlay {
-            SurgeryTimelineTracking(onMove: { point in
-              if let point { pointerX = point.x; hover = segment(at: point.x, width: width) }
-              else { hover = nil }
-            }, onSelect: { point in
-              let s = clip.segments[segment(at: point.x, width: width)]
-              model.select(first: s.first, end: s.end)
-            })
-          }
-          .overlay(alignment: .topLeading) {
-            if let hover {
-              let s = clip.segments[hover]
-              VStack(alignment: .leading, spacing: 7) {
-                SurgeryThumbnail(model: model, frame: s.first).frame(width: 216, height: 130).clipShape(RoundedRectangle(cornerRadius: 7))
-                Text("Segment \(hover + 1) · \(s.format)").font(.caption.bold())
-                Text(model.time(clip.seconds(s.first)) + " – " + model.time(clip.seconds(s.end))).font(.caption2.monospacedDigit())
-                Text(s.reason).font(.caption2).foregroundStyle(.secondary).lineLimit(2)
-              }.padding(10).frame(width: 236, alignment: .leading)
-                .background(Color(nsColor: .windowBackgroundColor), in: RoundedRectangle(cornerRadius: 12))
-                .overlay(RoundedRectangle(cornerRadius: 12).stroke(.primary.opacity(0.14)))
-                .shadow(color: .black.opacity(0.3), radius: 14, y: 5)
-                .offset(x: min(max(0, pointerX - 118), max(0, width - 236)), y: -228)
-                .allowsHitTesting(false).accessibilityIdentifier("surgery-hover-preview")
-            }
+            SurgeryTimelinePointer(model: model, clip: clip, width: width)
+              .id(model.epoch)
           }
           .accessibilityElement(children: .ignore)
           .accessibilityLabel("Clip map, \(clip.segments.count) segments. Use the segment buttons below to select a range.")
           .accessibilityIdentifier("surgery-timeline")
-        .onChange(of: geometry.size) { _, _ in hover = nil }
       }.frame(height: 60)
       HStack { Text("00:00:00.000"); Spacer(); Text(model.time(clip.timeline.durationSeconds)) }
         .font(.caption2.monospacedDigit()).foregroundStyle(.secondary)
@@ -285,8 +264,6 @@ private struct SurgeryTimeline: View {
         boundarySlider("Out", value: model.end, maximum: clip.timeline.frameCount) { model.select(first: model.first, end: max(model.first + 1, $0)) }
       }
     }.padding(18).background(Color(nsColor: .controlBackgroundColor), in: RoundedRectangle(cornerRadius: 14))
-      .onChange(of: model.epoch) { _, _ in hover = nil }
-      .onDisappear { hover = nil }
   }
   private func boundarySlider(_ title: String, value: Int, maximum: Int, change: @escaping (Int) -> Void) -> some View {
     HStack {
@@ -294,6 +271,52 @@ private struct SurgeryTimeline: View {
       Slider(value: Binding(get: { Double(value) }, set: { change(Int($0.rounded())) }), in: 0...Double(max(1, maximum)))
         .tint(.teal).accessibilityLabel(title + " frame boundary").accessibilityIdentifier("surgery-\(title.lowercased())-slider")
     }
+  }
+}
+
+private struct SurgeryTimelinePointer: View {
+  let model: SurgeryModel
+  let clip: DVSurgeryClip
+  let width: CGFloat
+  @State private var hover: Int?
+  @State private var pointerX: CGFloat = 0
+
+  private func segment(at x: CGFloat, width: CGFloat) -> Int {
+    let time = min(1, max(0, x / max(1, width))) * clip.timeline.durationSeconds
+    var low = 0, high = clip.segments.count
+    while low < high {
+      let mid = low + (high - low) / 2
+      if clip.seconds(clip.segments[mid].first) <= time { low = mid + 1 } else { high = mid }
+    }
+    return max(0, low - 1)
+  }
+
+  var body: some View {
+    SurgeryTimelineTracking(onMove: { point in
+      if let point { pointerX = point.x; hover = segment(at: point.x, width: width) }
+      else { hover = nil }
+    }, onSelect: { point in
+      let s = clip.segments[segment(at: point.x, width: width)]
+      model.select(first: s.first, end: s.end)
+    })
+    .overlay(alignment: .topLeading) {
+      if let hover {
+        let s = clip.segments[hover]
+        VStack(alignment: .leading, spacing: 7) {
+          SurgeryThumbnail(model: model, frame: s.first).frame(width: 216, height: 130).clipShape(RoundedRectangle(cornerRadius: 7))
+          Text("Segment \(hover + 1) · \(s.format)").font(.caption.bold())
+          Text(model.time(clip.seconds(s.first)) + " – " + model.time(clip.seconds(s.end))).font(.caption2.monospacedDigit())
+          Text(s.reason).font(.caption2).foregroundStyle(.secondary).lineLimit(2)
+        }.padding(10).frame(width: 236, alignment: .leading)
+          .background(Color(nsColor: .windowBackgroundColor), in: RoundedRectangle(cornerRadius: 12))
+          .overlay(RoundedRectangle(cornerRadius: 12).stroke(.primary.opacity(0.14)))
+          .shadow(color: .black.opacity(0.3), radius: 14, y: 5)
+          .offset(x: min(max(0, pointerX - 118), max(0, width - 236)), y: -228)
+          .allowsHitTesting(false).accessibilityIdentifier("surgery-hover-preview")
+      }
+    }
+    .onChange(of: width) { _, _ in hover = nil }
+    .onDisappear { hover = nil }
   }
 }
 

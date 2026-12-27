@@ -105,6 +105,7 @@ constexpr bool IsValidTransition(TransactionState from, TransactionState to) noe
 
         case TransactionState::AwaitingAR:
             return to == TransactionState::ARReceived ||
+                   to == TransactionState::Failed ||  // final target busy on AT
                    to == TransactionState::TimedOut ||
                    to == TransactionState::Cancelled;
 

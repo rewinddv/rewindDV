@@ -275,6 +275,16 @@ void BusResetCoordinator::RunStateMachine() {
         return;
     }
 
+    // A revoked provider cannot make NodeID valid. Stop scheduling retries
+    // without claiming that the DMA engines retired or reopening MMIO.
+    if (!hardware_->IsAvailable()) {
+        if (state_ != State::Idle && state_ != State::QuiesceFailed) {
+            TransitionTo(State::QuiesceFailed, "Provider unavailable during reset");
+        }
+        CompleteCurrentRun();
+        return;
+    }
+
     constexpr int kMaxIterations = 12;
     int iteration = 0;
 

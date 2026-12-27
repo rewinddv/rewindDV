@@ -285,6 +285,7 @@ private:
         /// The currently submitted async write. Cleared before cancellation
         /// so its late completion cannot affect a replacement attempt.
         std::optional<FCPWriteAttempt> activeWriteAttempt;
+        bool receivedMatchingResponse{false};
         /// Set only by the success completion of `activeWriteAttempt`. Response
         /// matching reads this value and never mutable device/bus state.
         std::optional<FCPWriteAttempt> successfulWriteAttempt;

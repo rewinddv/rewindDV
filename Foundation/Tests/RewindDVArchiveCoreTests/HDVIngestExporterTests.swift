@@ -94,10 +94,26 @@ private func hdvDVPacket() -> Data {
     from: Data(contentsOf: fixture.url.appendingPathComponent("hdv-verification.json")))
   #expect(persisted == result)
   let manifest = try Data(contentsOf: fixture.url.appendingPathComponent("hdv-packets.ndjson"))
+  let events = try manifest.split(separator: 10).compactMap { line -> [String: Any]? in
+    let row = try JSONSerialization.jsonObject(with: line) as? [String: Any]
+    return row?["unit"] as? [String: Any]
+  }
+  #expect(events.count == packets.count)
+  for (row, packet) in zip(events, packets) {
+    let digest = SHA256.hash(data: packet).map { String(format: "%02x", $0) }.joined()
+    #expect(row["SHA256"] as? String == digest)
+    #expect(row["sourcePacketHeaderHex"] as? String == "01234567")
+  }
   #expect(result.packetManifestBytes == UInt64(manifest.count))
   #expect(result.packetManifestSHA256 == SHA256.hash(data: manifest).map {
     String(format: "%02x", $0)
   }.joined())
+}
+
+@Test func hdvHexPreservesEveryByteAndNonzeroSlice() {
+  let bytes = Data([42] + Array(UInt8.min...UInt8.max)).dropFirst()
+  #expect(HDVHex.encode(bytes) == bytes.map { String(format: "%02x", $0) }.joined())
+  #expect(HDVHex.encode(Data()) == "")
 }
 
 @Test func hdvExporterReportsRawLossAndPartialTailWithoutInventingMissingTSCount() throws {

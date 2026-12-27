@@ -111,8 +111,10 @@ final class LiveReceiveRing {
       throw ControlWireError.invalid("Live receive sequence escaped ring bounds")
     }
     var records: [LiveReceiveRecord] = []
-    records.reserveCapacity(Int(min(UInt64(limit), through - copiedThrough)))
-    for sequence in (0..<min(UInt64(limit), through - copiedThrough)).map({ copiedThrough + 1 + $0 }) {
+    let count = min(UInt64(limit), through - copiedThrough)
+    records.reserveCapacity(Int(count))
+    for offset in 0..<count {
+      let sequence = copiedThrough + 1 + offset
       let record = base.advanced(by: 256 + Int((sequence - 1) % capacity) * 4160)
       let header = Data(bytes: record, count: 64)
       let r = WireReader(data: header)

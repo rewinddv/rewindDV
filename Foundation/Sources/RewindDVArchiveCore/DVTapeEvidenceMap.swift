@@ -292,8 +292,7 @@ public enum DVTapeEvidenceMapExporter {
       let byteOffset = identity.byteOffset
       let inventory = try DVMetadataInventory.inspect(
         frame: frame, ordinal: ordinal, byteOffset: byteOffset)
-      let boundary = try DVBoundaryEvidence.inspect(
-        frame: frame, ordinal: ordinal, sourceByteOffset: byteOffset)
+      let boundary = try DVBoundaryEvidence.inspectValidated(inventory: inventory)
       let subcode = rawSubcodeEvidence(inventory)
       let forensics = DVFrameForensics.inspectValidated(frame: frame, inventory: inventory)
       let quality = forensics.summary

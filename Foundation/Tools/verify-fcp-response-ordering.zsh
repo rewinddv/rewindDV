@@ -5,7 +5,6 @@ cd "${0:A:h}/../.."
 [[ $# == 1 ]] || { print -u2 'Usage: verify-fcp-response-ordering.zsh output-directory'; exit 2; }
 audit_output=${1:A}
 mkdir -p "$audit_output"
-export DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer
 export CLANG_MODULE_CACHE_PATH="$audit_output/ModuleCache.noindex"
 xcrun --sdk macosx clang++ \
   -std=c++23 \

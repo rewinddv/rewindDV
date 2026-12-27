@@ -4,7 +4,6 @@ cd "${0:A:h}/../.."
 [[ $# == 1 ]] || { print -u2 'Usage: run-native-callback-drain-regression.zsh output-directory'; exit 2; }
 output=${1:A}
 mkdir -p "$output"
-export DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer
 xcrun --sdk macosx clang++ -std=c++23 -g -fblocks -pthread \
   -DASFW_HOST_TEST -DASFW_NATIVE_RETIREMENT_TEST \
   -Itests/mocks -IASFWDriver/Testing -IAppleHeaders \

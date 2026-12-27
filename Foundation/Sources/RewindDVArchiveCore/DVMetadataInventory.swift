@@ -1,5 +1,4 @@
 // Copyright 2026 Rewind Digital, LLC. SPDX-License-Identifier: Apache-2.0
-import CryptoKit
 import Foundation
 
 /// Lossless inventory of DV25 metadata-bearing byte extents. Interpretation is
@@ -46,6 +45,8 @@ public struct DVMetadataInventory: Codable, Equatable, Sendable {
     }
     var extents: [Extent] = [], counts: [UInt8: Int] = [:]
     var blockIdentities = Set<Int>()
+    extents.reserveCapacity(frame.count / 80)
+    blockIdentities.reserveCapacity(frame.count / 80)
     var videoStatus = 0
     for offset in stride(from: 0, to: frame.count, by: 80) {
       let section = frame[offset] >> 5
@@ -83,7 +84,7 @@ public struct DVMetadataInventory: Codable, Equatable, Sendable {
     }
     return Self(schemaVersion: 1, frameOrdinal: ordinal, frameByteOffset: byteOffset,
       frameByteCount: frame.count,
-      frameSHA256: SHA256.hash(data: frame).map { String(format: "%02x", $0) }.joined(),
+      frameSHA256: analysis.sourceSHA256,
       extents: extents, packs: counts.keys.sorted().map {
         PackSummary(typeHex: String(format: "0x%02X", $0), label: packLabel($0), observations: counts[$0]!)
       }, audioSampleRate: observed.audioSampleRate, nonzeroVideoStatusBlocks: videoStatus,

@@ -157,6 +157,8 @@ public enum HDVIngestExporter {
     var rawHash = SHA256(), outputHash = SHA256(), manifestHash = SHA256()
     var outputBytes: UInt64 = 0, manifestBytes: UInt64 = 0
     var diagnosticSample: [HDVTransportDiagnostic] = []
+    let encoder = JSONEncoder()
+    encoder.outputFormatting = [.sortedKeys, .withoutEscapingSlashes]
     var totalDiagnostics: UInt64 = 0
     var nextProgressBoundary: UInt64 = 1_048_576
     let estimatedTotal = safeSum(journal.closed.recordBytes, journal.closed.recordBytes)
@@ -168,7 +170,7 @@ public enum HDVIngestExporter {
       for diagnostic in diagnostics {
         totalDiagnostics &+= 1
         if diagnosticSample.count < diagnosticSampleLimit { diagnosticSample.append(diagnostic) }
-        let line = try encode(ManifestEvent(diagnostic: diagnostic)) + Data([10])
+        let line = try encoder.encode(ManifestEvent(diagnostic: diagnostic)) + Data([10])
         try manifestHandle.write(contentsOf: line)
         manifestHash.update(data: line)
         manifestBytes = try adding(manifestBytes, UInt64(line.count), "manifest byte count")
@@ -229,7 +231,7 @@ public enum HDVIngestExporter {
           try outputHandle!.write(contentsOf: unit.transportPacket)
           outputHash.update(data: unit.transportPacket)
           outputBytes = try adding(outputBytes, UInt64(unit.transportPacket.count), "MPEG-2 output byte count")
-          let line = try encode(ManifestEvent(unit: unit,
+          let line = try encoder.encode(ManifestEvent(unit: unit,
             outputByteOffset: unitOutputOffset)) + Data([10])
           try manifestHandle.write(contentsOf: line)
           manifestHash.update(data: line)
@@ -340,7 +342,7 @@ public enum HDVIngestExporter {
       sourceMediaDamage: "unknown", captureFile: outputName,
       packetManifestFile: manifestName, verificationFile: verificationName,
       finalStatusWireBase64: journal.status.wire.base64EncodedString())
-    let verificationBytes = try encode(result)
+    let verificationBytes = try encoder.encode(result)
     let verificationHandle = try exclusiveWriter(directoryFD: directoryFD,
       name: verificationName + ".partial")
     do {
@@ -407,7 +409,7 @@ public enum HDVIngestExporter {
       ordinal = unit.ordinal
       self.outputByteOffset = outputByteOffset
       SHA256 = unit.SHA256
-      sourcePacketHeaderHex = unit.sourcePacketHeader.map { String(format: "%02x", $0) }.joined()
+      sourcePacketHeaderHex = HDVHex.encode(unit.sourcePacketHeader)
       firstCIPDBC = unit.firstCIPDBC
       provenance = unit.provenance
       PID = unit.PID
@@ -688,11 +690,6 @@ public enum HDVIngestExporter {
   }
 
   private static func hex<D: Sequence>(_ digest: D) -> String where D.Element == UInt8 {
-    digest.map { String(format: "%02x", $0) }.joined()
-  }
-
-  private static func encode<T: Encodable>(_ value: T) throws -> Data {
-    let encoder = JSONEncoder(); encoder.outputFormatting = [.sortedKeys, .withoutEscapingSlashes]
-    return try encoder.encode(value)
+    HDVHex.encode(digest)
   }
 }

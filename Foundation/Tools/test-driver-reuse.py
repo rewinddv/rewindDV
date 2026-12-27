@@ -37,6 +37,20 @@ class DriverReuseTests(unittest.TestCase):
             target=next(o for o in current['objects'].values() if o.get('isa')=='PBXNativeTarget' and o.get('name')=='RewindDVDriver')
             target['buildPhases'].append('TEST_PHASE')
             self.assertNotEqual(d.source_inputs(repo,'HEAD')['driver_build_contract'],original)
+    def test_driver_equivalence_preserves_receipt_and_compiled_inputs(self):
+        baseline = {'Foundation/DriverPolicy/Tests/FoundationRawReceiveTests.cpp': 'test-before',
+                    'Foundation/DriverPolicy/FoundationReceiveService.cpp': 'service-before',
+                    'driver_build_contract': 'compiled-before'}
+        candidate = dict(baseline)
+        fixture = 'Foundation/DriverPolicy/Tests/FoundationRawReceiveTests.cpp'
+        candidate[fixture] = 'test-after'
+        self.assertEqual(d.driver_implementation_inputs(baseline), d.driver_implementation_inputs(candidate))
+        self.assertNotEqual(baseline, candidate)
+        for path in ['Foundation/DriverPolicy/FoundationReceiveService.cpp', 'driver_build_contract']:
+            changed = dict(candidate)
+            changed[path] = 'compiled-after'
+            self.assertNotEqual(d.driver_implementation_inputs(baseline), d.driver_implementation_inputs(changed))
+
     def test_manifest_catches_bytes_modes_and_links(self):
         with tempfile.TemporaryDirectory() as tmp:
             root=Path(tmp)/'driver.dext';root.mkdir();p=root/'binary';p.write_bytes(b'original');p.chmod(0o755)

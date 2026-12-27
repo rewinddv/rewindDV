@@ -80,9 +80,10 @@ private actor HeldMetadataAnalyzer {
   sampler.offer(Data(), ordinal: 99, paused: true)
   try await Task.sleep(for: .milliseconds(30))
   #expect(sampler.report == nil && sampler.sampledFrames == 0)
-  sampler.offer(Data(), ordinal: 7, paused: true, presentationConfirmed: true)
+  let observedAt = ContinuousClock.now
+  sampler.offer(Data(), ordinal: 7, paused: true, presentationConfirmed: true, observedAt: observedAt)
   try await eventually { sampler.report?.frameOrdinal == 7 }
-  #expect(sampler.presentationStatus.contains("sampled 0s ago"))
+  #expect(sampler.presentationStatus(at: observedAt).contains("sampled 0s ago"))
   sampler.unavailable("Renderer failed")
   #expect(sampler.report == nil)
 }
@@ -111,12 +112,12 @@ private actor HeldMetadataAnalyzer {
   await held.release()
   try await Task.sleep(for: .milliseconds(30))
   #expect(sampler.report == nil && sampler.status == "Renderer failed")
-  sampler.offer(Data(), ordinal: 2, paused: true, presentationConfirmed: true,
-    observedAt: ContinuousClock.now.advanced(by: .seconds(-5)))
+  let observedAt = ContinuousClock.now
+  sampler.offer(Data(), ordinal: 2, paused: true, presentationConfirmed: true, observedAt: observedAt)
   try await eventually { await held.requests == [1,2] }
   await held.release()
   try await eventually { sampler.report?.frameOrdinal == 2 }
-  #expect(sampler.presentationStatus.contains("sampled 5s ago"))
+  #expect(sampler.presentationStatus(at: observedAt.advanced(by: .seconds(5))).contains("sampled 5s ago"))
 }
 
 @Test @MainActor func selectionOnlyMetadataNeverClaimsRendererConfirmationAndClockClears() async throws {

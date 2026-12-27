@@ -595,3 +595,81 @@ func ingestJournalSpansReadBoundariesAndRejectsTruncatedLine(truncated: Bool) th
       allowLegacyStoppedSnapshot: true, allowBusResetSegment: true) }
   }
 }
+
+@Test func resumedPublicationRejectsReportOnlyChanges() throws {
+  let fixture = try IngestFixture(packets: ingestPackets(ingestFrame(pal: false)))
+  defer { fixture.cleanup() }
+  _ = try DVIngestExporter.exportClosedFlight(at: fixture.url)
+  let marker = fixture.url.appendingPathComponent("verification.json")
+  let partial = marker.appendingPathExtension("partial")
+  try FileManager.default.moveItem(at: marker, to: partial)
+  let saved = try Data(contentsOf: partial)
+  let fields = try #require(JSONSerialization.jsonObject(with: saved) as? [String: Any])
+  for (key, value) in [("completeDVFrames", 0 as Any), ("rawRecordCount", 0),
+    ("finalAcknowledgementConfirmed", false), ("CIPDiscontinuities", 100),
+    ("finalStatusWireBase64", Data(repeating: 0, count: 128).base64EncodedString())] {
+    var changed = fields
+    changed[key] = value
+    try JSONSerialization.data(withJSONObject: changed).write(to: partial)
+    #expect(throws: DVIngestError.self) { _ = try DVIngestExporter.resumeVerifiedPublication(at: fixture.url) }
+    #expect(!FileManager.default.fileExists(atPath: marker.path))
+  }
+  try saved.write(to: partial)
+  #expect(try DVIngestExporter.resumeVerifiedPublication(at: fixture.url).completeDVFrames == 1)
+}
+
+@Test func dvExporterRetainsRawFlightWhenHDVMediaAppears() throws {
+  let dv = ingestPackets(ingestFrame(pal: false))
+  let hdvHeader = Data([0,0,0,0,0,0,0,0,7,6,0xc4,0,0xa0,0,0,0])
+  let hdv = hdvHeader + Data(repeating: 0, count: 24)
+  for packets in [[hdv], [hdvHeader], dv + [hdvHeader + Data([0xff])] + dv, dv + [hdv] + dv] {
+    let fixture = try IngestFixture(packets: packets)
+    defer { fixture.cleanup() }
+    #expect(throws: DVIngestError.self) { _ = try DVIngestExporter.exportClosedFlight(at: fixture.url) }
+    #expect(!FileManager.default.fileExists(atPath: fixture.url.appendingPathComponent("verification.json").path))
+    #expect(try Data(contentsOf: fixture.url.appendingPathComponent("receive.records.raw")) == fixture.raw)
+  }
+  let empty = try IngestFixture(packets: dv + [hdvHeader])
+  defer { empty.cleanup() }
+  #expect(try DVIngestExporter.exportClosedFlight(at: empty.url).completeDVFrames == 1)
+}
+
+@Test func resumedPublicationVerifiesLegacyAudioRateAndFrameCoordinates() throws {
+  var frame = ingestFrame(pal: false)
+  frame[5] |= 0x80
+  let fixture = try IngestFixture(packets: ingestPackets(frame))
+  defer { fixture.cleanup() }
+  _ = try DVIngestExporter.exportClosedFlight(at: fixture.url)
+  let ledger = fixture.url.appendingPathComponent("frames.ndjson")
+  let marker = fixture.url.appendingPathComponent("verification.json")
+  let pending = marker.appendingPathExtension("partial")
+  let originalRow = try #require(JSONSerialization.jsonObject(with: Data(contentsOf: ledger)) as? [String: Any])
+  let originalReport = try #require(JSONSerialization.jsonObject(with: Data(contentsOf: marker)) as? [String: Any])
+  try FileManager.default.moveItem(at: marker, to: pending)
+  func retainRow(_ row: [String: Any]) throws {
+    let bytes = try JSONSerialization.data(withJSONObject: row, options: [.sortedKeys]) + Data([10])
+    var report = originalReport
+    report["frameManifestBytes"] = bytes.count
+    report["frameManifestSHA256"] = SHA256.hash(data: bytes).map { String(format: "%02x", $0) }.joined()
+    try bytes.write(to: ledger)
+    try JSONSerialization.data(withJSONObject: report).write(to: pending)
+  }
+  var row = originalRow
+  var metadata = try #require(row["sourceMetadata"] as? [String: Any])
+  #expect(metadata["audio_sample_rate"] as? String == "malformed")
+  metadata["audio_sample_rate"] = "known_32000_hz"
+  row["sourceMetadata"] = metadata
+  try retainRow(row)
+  #expect(throws: DVIngestError.self) { _ = try DVIngestExporter.resumeVerifiedPublication(at: fixture.url) }
+  for key in ["metadataCoordinates", "provenanceInterval"] {
+    var changed = originalRow
+    changed[key] = "unverified coordinates"
+    try retainRow(changed)
+    #expect(throws: DVIngestError.self) { _ = try DVIngestExporter.resumeVerifiedPublication(at: fixture.url) }
+  }
+  #expect(!FileManager.default.fileExists(atPath: marker.path))
+  metadata["audio_sample_rate"] = "known_48000_hz"
+  row["sourceMetadata"] = metadata
+  try retainRow(row)
+  #expect(try DVIngestExporter.resumeVerifiedPublication(at: fixture.url).completeDVFrames == 1)
+}

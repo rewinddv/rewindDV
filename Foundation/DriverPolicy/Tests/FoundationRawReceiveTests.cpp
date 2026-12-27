@@ -498,6 +498,24 @@ int main(int argc, char**) {
         f.bus.Complete(4915);
         f.bus.Complete(0x80000000);
         f.bus.Complete(0xffffffff);
+        // A competing owner took the channel after discovery. STOP must
+        // finish without releasing a resource this session never acquired.
+        assert(f.service.Stop(10, f.session.epoch) == kIOReturnSuccess);
+        assert(f.Status().state == uint32_t(RX::State::CleanupPending));
+        f.bus.Complete(0);
+        assert(f.Status().state == uint32_t(RX::State::Stopped));
+        assert(f.bus.pending.empty() && f.bus.LockCount() == 0);
+        assert(f.isoch.ReceiveContext() == nullptr);
+    }
+    {
+        Fixture f;
+        f.bus.SetLockMode(HeldReads::LockMode::kEchoCompare);
+        assert(f.Start() == kIOReturnSuccess);
+        f.bus.Complete(0x3fffff01);
+        f.bus.Complete(0x803f3c7a);
+        f.bus.Complete(4915);
+        f.bus.Complete(0x80000000);
+        f.bus.Complete(0xffffffff);
         // Stop while resource allocation is preparing. A late successful
         // allocation is released and can never arm receive or connect the PCR.
         assert(f.service.Stop(10, f.session.epoch) == kIOReturnSuccess);

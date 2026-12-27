@@ -39,6 +39,11 @@ class ROMScanNodeStateMachine {
 
     void SetCurrentSpeed(FwSpeed speed) { currentSpeed_ = speed; }
     void SetRetriesLeft(uint8_t retries) { retriesLeft_ = retries; }
+    void BeginRootDirectoryReads(uint8_t budget) {
+        if (rootDirectoryReadsStarted_) return;
+        rootDirectoryReadsStarted_ = true;
+        retriesLeft_ = budget;
+    }
     void SetConfigROMReadyRetriesLeft(uint8_t retries) { configROMReadyRetriesLeft_ = retries; }
     void DecrementRetries() {
         if (retriesLeft_ > 0) {
@@ -117,6 +122,7 @@ class ROMScanNodeStateMachine {
         state_ = State::Idle;
         currentSpeed_ = speed;
         retriesLeft_ = retries;
+        rootDirectoryReadsStarted_ = false;
         partialROM_ = ConfigROM{};
         partialROM_.gen = generation;
         partialROM_.nodeId = nodeIdIn;
@@ -134,6 +140,7 @@ class ROMScanNodeStateMachine {
     State state_{State::Idle};
     FwSpeed currentSpeed_{FwSpeed::S100};
     uint8_t retriesLeft_{0};
+    bool rootDirectoryReadsStarted_{false};
     ConfigROM partialROM_{};
 
     bool needsIRMCheck_{false};

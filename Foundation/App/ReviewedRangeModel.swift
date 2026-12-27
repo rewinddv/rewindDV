@@ -87,7 +87,7 @@ import Combine
           onCancel: { operation.cancel() }
         guard let self, generation == id else { return }
         isBusy = false; exportedDirectory = destination; confirmed = false
-        message = "Verified export complete: \((range.end - range.first).formatted()) frames. Original unchanged; provenance records all omitted frames."
+        message = "Verified export complete: \((range.end - range.first).formatted()) frames. Original unchanged. Provenance records the selected range and excluded regions."
       } catch {
         guard let self, generation == id else { return }
         isBusy = false; failed = true

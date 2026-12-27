@@ -41,9 +41,11 @@ import RewindDVArchiveCore
   private var lastOrdinal: UInt64?
   private var sourceFrameSize: Int?
   private var sampledAt: ContinuousClock.Instant?
-  public var presentationStatus: String {
+  public var presentationStatus: String { presentationStatus(at: .now) }
+
+  func presentationStatus(at now: ContinuousClock.Instant) -> String {
     guard let sampledAt, report != nil else { return status }
-    let seconds = max(0, (ContinuousClock.now - sampledAt).components.seconds)
+    let seconds = max(0, (now - sampledAt).components.seconds)
     return status + " · sampled \(seconds)s ago"
   }
   private var lastStarted: ContinuousClock.Instant?

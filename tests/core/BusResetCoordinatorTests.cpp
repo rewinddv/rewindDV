@@ -33,6 +33,11 @@ class SelfIDCaptureTestPeer {
 class BusResetCoordinatorTestPeer {
   public:
     static auto Epoch(BusResetCoordinator& c) { return c.deferredWorkEpoch_; }
+    static void StartRearming(BusResetCoordinator& c) {
+        c.state_ = BusResetCoordinator::State::Rearming;
+        c.cycle_.acceptedSelfId.emplace();
+        c.RunStateMachine();
+    }
     static bool HasDeferredRun(BusResetCoordinator& c) { return c.deferredRunScheduled_; }
     static void QueueDeferred(BusResetCoordinator& coordinator, int path) {
         switch (path) {
@@ -1328,4 +1333,25 @@ TEST(BusResetIngress, RevokedProviderBeforeOrAfterIngressPreventsWritesAndPublic
         EXPECT_TRUE(rig.async.completeGenerations.empty());
         EXPECT_EQ(rig.async.rearmAtContextsCount, 0U);
     }
+}
+
+TEST(BusResetCoordinatorTests, RevokeWhileRearmingEndsScheduledPolling) {
+    BusResetTestRig rig;
+    rig.Initialize();
+    rig.hardware.SetTestRegister(Register32::kNodeID, 0);
+    BusResetCoordinatorTestPeer::StartRearming(rig.coordinator);
+    ASSERT_TRUE(BusResetCoordinatorTestPeer::HasDeferredRun(rig.coordinator));
+    const auto scheduled = rig.timers.delays.size();
+    ASSERT_GT(scheduled, 0u);
+    rig.hardware.RevokeAndDrain();
+    const auto operations = rig.hardware.CopyTestOperations();
+    rig.AdvanceMs(10);
+    EXPECT_EQ(rig.coordinator.GetState(), BusResetCoordinator::State::QuiesceFailed);
+    EXPECT_FALSE(BusResetCoordinatorTestPeer::HasDeferredRun(rig.coordinator));
+    rig.AdvanceMs(1000);
+    EXPECT_EQ(rig.timers.delays.size(), scheduled);
+    EXPECT_EQ(rig.hardware.CopyTestOperations(), operations);
+    EXPECT_EQ(rig.async.rearmAtContextsCount, 0u);
+    EXPECT_TRUE(rig.async.completeGenerations.empty());
+    EXPECT_TRUE(rig.publishedTopologies.empty());
 }

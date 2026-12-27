@@ -9,6 +9,10 @@
 
 namespace ASFW::Async {
 
+// Extra information for compare-swap consumers that must account for resources.
+// A transport error after submission can leave mutation ownership unresolved.
+enum class CompareSwapDisposition { Response, NotAccepted, Unknown };
+
 /**
  * @brief Simplified completion callback (Phase 1 refinement).
  *

@@ -58,7 +58,7 @@ struct ReviewedRangeView: View {
             Button("Show last frame") { if let range = review.range, let time = review.seconds(atBoundary: range.end - 1) { playback.seek(to: time) } }
               .disabled(review.range == nil || !alignedPlayback)
               .accessibilityIdentifier("review-show-last")
-            Button("Use entire file") { review.firstFrameText = "1"; review.lastFrameText = String(snapshot.frameCount) }
+            Button(snapshot.isComplete ? "Use entire file" : "Use all indexed frames") { review.firstFrameText = "1"; review.lastFrameText = String(snapshot.frameCount) }
           }
           if let range = review.range {
             Text("Keep \((range.end - range.first).formatted()) frames · omit \(range.first.formatted()) at start and \((snapshot.frameCount - range.end).formatted()) at end")
@@ -66,8 +66,16 @@ struct ReviewedRangeView: View {
           } else {
             Text("Enter a valid range from 1 through \(snapshot.frameCount.formatted()).").foregroundStyle(.orange)
           }
-          if !alignedPlayback {
-            Text("Playback timing does not match the verified raw frame count. Playhead shortcuts are unavailable; numeric range export remains explicit.")
+          ForEach(snapshot.unknownRegions ?? [], id: \.byteOffset) { region in
+            Text("Excluded unindexed bytes \(region.byteOffset.formatted()) through \((region.byteEndExclusive - 1).formatted()) (\((region.byteEndExclusive - region.byteOffset).formatted()) bytes). Frame count unknown.")
+              .font(.caption.monospacedDigit())
+          }
+          if snapshot.isComplete && playback.frameCounterIsEstimated {
+            Button(playback.isIndexing ? "Building exact timeline…" : "Build exact timeline for playhead shortcuts") {
+              playback.buildExactTimeline()
+            }.disabled(playback.isIndexing)
+          } else if !alignedPlayback {
+            Text("Playhead shortcuts require a complete index with matching playback timing. Enter frame numbers to select this range.")
               .font(.caption).foregroundStyle(.orange)
           }
           if review.segmentCount > 1 {
@@ -77,7 +85,7 @@ struct ReviewedRangeView: View {
           Toggle("I reviewed this range and approve the listed omissions", isOn: $review.confirmed)
             .toggleStyle(.checkbox).disabled(review.range == nil)
             .accessibilityIdentifier("review-confirm-range")
-          Button("Export reviewed range…", systemImage: "square.and.arrow.up") { chooseDestination() }
+          Button(snapshot.isComplete ? "Export reviewed range…" : "Export indexed range only…", systemImage: "square.and.arrow.up") { chooseDestination() }
             .disabled(!review.canExport).accessibilityIdentifier("review-export")
         } else if !review.isBusy {
           Button("Prepare range review", systemImage: "scissors") {

@@ -41,7 +41,7 @@ def main():
     out = args.output.resolve()
     if out == REPO or REPO in out.parents:
         parser.error("Build output must be outside the checkout")
-    env = dict(os.environ, GIT_OPTIONAL_LOCKS="0", DEVELOPER_DIR="/Applications/Xcode.app/Contents/Developer",
+    env = dict(os.environ, GIT_OPTIONAL_LOCKS="0",
                PYTHONDONTWRITEBYTECODE="1")
     git = lambda *words: subprocess.check_output(["git", *words], cwd=REPO, env=env, text=True).strip()
     if git("status", "--porcelain", "--untracked-files=all"):

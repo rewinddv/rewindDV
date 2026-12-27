@@ -108,6 +108,13 @@ bool IRMClient::RouteIsCurrent(Generation expected, uint64_t epoch) const {
            bus_.GetGeneration() == FW::Generation{expected.value};
 }
 
+static ResourceFailureCause CompareSwapFailureCause(AllocationStatus status,
+                                                     Async::CompareSwapDisposition disposition) {
+    if (status == AllocationStatus::GenerationMismatch) return ResourceFailureCause::RouteInvalidated;
+    if (disposition == Async::CompareSwapDisposition::NotAccepted) return ResourceFailureCause::TransportFailure;
+    return ResourceFailureCause::TransportUncertain;
+}
+
 AllocationStatus IRMClient::MapAsyncStatus(const Async::AsyncStatus status) noexcept {
     switch (status) {
     case Async::AsyncStatus::kSuccess:
@@ -269,19 +276,19 @@ void IRMClient::CompareSwapIRMQuadlet(
     uint32_t addressLo, // NOLINT(bugprone-easily-swappable-parameters)
     uint32_t expected,
     uint32_t desired,
-    std::function<void(AllocationStatus status, uint32_t oldValue)> callback,
+    std::function<void(AllocationStatus status, uint32_t oldValue, Async::CompareSwapDisposition disposition)> callback,
     Generation expectedGeneration)
 {
     const uint64_t epoch = routeEpoch_;
     if (!RouteIsCurrent(expectedGeneration, epoch)) {
-        callback(AllocationStatus::GenerationMismatch, 0u);
+        callback(AllocationStatus::GenerationMismatch, 0u, Async::CompareSwapDisposition::NotAccepted);
         return;
     }
     if (IsLocalIRMNode()) {
         const auto selector = LocalIRMSelectorForAddress(addressLo);
         if (selector.has_value()) {
             if (bus_.GetGeneration() != FW::Generation{generation_.value}) {
-                callback(AllocationStatus::GenerationMismatch, 0u);
+                callback(AllocationStatus::GenerationMismatch, 0u, Async::CompareSwapDisposition::NotAccepted);
                 return;
             }
 
@@ -289,7 +296,7 @@ void IRMClient::CompareSwapIRMQuadlet(
                 ASFW_LOG_ERROR(IRM,
                                "CompareSwapIRMQuadlet: local IRM addr=0x%08x but no local CSR backend",
                                addressLo);
-                callback(AllocationStatus::Failed, 0u);
+                callback(AllocationStatus::Failed, 0u, Async::CompareSwapDisposition::NotAccepted);
                 return;
             }
 
@@ -309,7 +316,8 @@ void IRMClient::CompareSwapIRMQuadlet(
                      result.oldValue,
                      result.compareMatched ? 1u : 0u);
             callback(RouteIsCurrent(expectedGeneration, epoch) ? mapped
-                     : AllocationStatus::GenerationMismatch, result.oldValue);
+                     : AllocationStatus::GenerationMismatch, result.oldValue, mapped == AllocationStatus::Success
+                         ? Async::CompareSwapDisposition::Response : Async::CompareSwapDisposition::Unknown);
             return;
         }
     }
@@ -333,29 +341,30 @@ void IRMClient::CompareSwapIRMQuadlet(
         std::span{operand}, 4, speed,
         [this, callbackState, expectedGeneration, epoch](Async::AsyncStatus status, std::span<const uint8_t> payload) {
             if (!RouteIsCurrent(expectedGeneration, epoch)) {
-                Common::InvokeSharedCallback(callbackState, AllocationStatus::GenerationMismatch, 0u);
+                Common::InvokeSharedCallback(callbackState, AllocationStatus::GenerationMismatch, 0u, Async::CompareSwapDisposition::Unknown);
                 return;
             }
             const AllocationStatus mapped = IRMClient::MapAsyncStatus(status);
             if (mapped != AllocationStatus::Success) {
-                Common::InvokeSharedCallback(callbackState, mapped, 0u);
+                Common::InvokeSharedCallback(callbackState, mapped, 0u, status == Async::AsyncStatus::kBusyRetryExhausted
+                    ? Async::CompareSwapDisposition::NotAccepted : Async::CompareSwapDisposition::Unknown);
                 return;
             }
 
             if (payload.size() != 4) {
-                Common::InvokeSharedCallback(callbackState, AllocationStatus::Failed, 0u);
+                Common::InvokeSharedCallback(callbackState, AllocationStatus::Failed, 0u, Async::CompareSwapDisposition::Unknown);
                 return;
             }
 
             uint32_t raw = 0;
             std::memcpy(&raw, payload.data(), sizeof(raw));
             const uint32_t oldValue = OSSwapBigToHostInt32(raw);
-            Common::InvokeSharedCallback(callbackState, AllocationStatus::Success, oldValue);
+            Common::InvokeSharedCallback(callbackState, AllocationStatus::Success, oldValue, Async::CompareSwapDisposition::Response);
         });
     if (!handle) {
         Common::InvokeSharedCallback(callbackState,
             RouteIsCurrent(expectedGeneration, epoch) ? AllocationStatus::Failed
-                                                     : AllocationStatus::GenerationMismatch, 0u);
+                                                     : AllocationStatus::GenerationMismatch, 0u, Async::CompareSwapDisposition::NotAccepted);
     }
 }
 
@@ -563,8 +572,7 @@ void IRMClient::AllocateResourcesDetailedForGeneration(
                 evidence->failureStage = evidence->terminalStage;
             }
             if (channelStatus != AllocationStatus::Success) {
-                const auto ownership = channelStatus == AllocationStatus::Timeout ||
-                                               channelStatus == AllocationStatus::Failed
+                const auto ownership = evidence->cause == ResourceFailureCause::TransportUncertain
                                            ? ResourceOwnership::Uncertain
                                            : ResourceOwnership::None;
                 Common::InvokeSharedCallback(callbackState, channelStatus, ownership, *evidence);
@@ -589,8 +597,7 @@ void IRMClient::AllocateResourcesDetailedForGeneration(
                                                      ResourceOwnership::None, *evidence);
                         return;
                     }
-                    if (bandwidthStatus == AllocationStatus::Timeout ||
-                        bandwidthStatus == AllocationStatus::Failed) {
+                    if (evidence->cause == ResourceFailureCause::TransportUncertain) {
                         Common::InvokeSharedCallback(callbackState, bandwidthStatus,
                                                      ResourceOwnership::Uncertain, *evidence);
                         return;
@@ -645,7 +652,7 @@ void IRMClient::CompareSwapBandwidth(uint32_t expected,
     CompareSwapIRMQuadlet(IRMRegisters::kBandwidthAvailable,
                           expected,
                           desired,
-                          [callbackState, expected](AllocationStatus status, uint32_t oldValue) {
+                          [callbackState, expected](AllocationStatus status, uint32_t oldValue, Async::CompareSwapDisposition) {
                               if (status != AllocationStatus::Success) {
                                   Common::InvokeSharedCallback(callbackState, status, uint32_t{0});
                                   return;
@@ -667,7 +674,7 @@ void IRMClient::CompareSwapChannel(uint8_t channel,
     CompareSwapIRMQuadlet(ChannelToRegisterAddress(channel),
                           expected,
                           desired,
-                          [callbackState, expected](AllocationStatus status, uint32_t oldValue) {
+                          [callbackState, expected](AllocationStatus status, uint32_t oldValue, Async::CompareSwapDisposition) {
                               if (status != AllocationStatus::Success) {
                                   Common::InvokeSharedCallback(callbackState, status, uint32_t{0});
                                   return;
@@ -870,13 +877,11 @@ void IRMClient::OnChannelRead(const std::shared_ptr<ChannelLockState>& ctx,
     }
 
     CompareSwapIRMQuadlet(ctx->addressLo, currentValue, newValue,
-                          [this, ctx, currentValue](AllocationStatus status, uint32_t oldValue) {
+                          [this, ctx, currentValue](AllocationStatus status, uint32_t oldValue, Async::CompareSwapDisposition disposition) {
                               if (status != AllocationStatus::Success) {
                                   if (ctx->evidence) {
                                       ctx->evidence->cause =
-                                          status == AllocationStatus::GenerationMismatch
-                                              ? ResourceFailureCause::RouteInvalidated
-                                              : ResourceFailureCause::TransportUncertain;
+                                          CompareSwapFailureCause(status, disposition);
                                       ctx->evidence->failureStage =
                                           ResourceOperationStage::ChannelCompareSwap;
                                   }
@@ -1035,13 +1040,11 @@ void IRMClient::OnBandwidthRead(const std::shared_ptr<BandwidthLockState>& ctx,
              currentBandwidth, newBandwidth, ctx->units, ctx->releaseCeiling);
 
     CompareSwapIRMQuadlet(IRMRegisters::kBandwidthAvailable, currentBandwidth, newBandwidth,
-                          [this, ctx, currentBandwidth](AllocationStatus status, uint32_t oldValue) {
+                          [this, ctx, currentBandwidth](AllocationStatus status, uint32_t oldValue, Async::CompareSwapDisposition disposition) {
                               if (status != AllocationStatus::Success) {
                                   if (ctx->evidence) {
                                       ctx->evidence->cause =
-                                          status == AllocationStatus::GenerationMismatch
-                                              ? ResourceFailureCause::RouteInvalidated
-                                              : ResourceFailureCause::TransportUncertain;
+                                          CompareSwapFailureCause(status, disposition);
                                       ctx->evidence->failureStage =
                                           ResourceOperationStage::BandwidthCompareSwap;
                                   }

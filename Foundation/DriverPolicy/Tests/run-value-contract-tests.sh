@@ -2,7 +2,6 @@
 set -eu
 cd "$(dirname "$0")/../../.."
 value_test_dir=$(mktemp -d /tmp/rewinddv-value-tests.XXXXXX)
-export DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer
 compile() {
   xcrun --sdk macosx clang++ -std=c++23 -DASFW_HOST_TEST -g \
     -fsanitize=address,undefined -fno-sanitize-recover=all -fno-omit-frame-pointer \

@@ -232,7 +232,7 @@ void CMPClient::ReadQuadlet(const CMPDevice& device, uint32_t address, FW::FwSpe
 void CMPClient::CompareSwap(const CMPDevice& device, uint32_t address, uint32_t expected,
                             uint32_t desired, FW::FwSpeed speed, CompareSwapCallback callback) {
     if (!IsCurrent(device)) {
-        callback(CMPStatus::Failed, 0);
+        callback(CMPStatus::Failed, 0, Async::CompareSwapDisposition::NotAccepted);
         return;
     }
     const Async::FWAddress target{.nodeID = 0,
@@ -251,18 +251,19 @@ void CMPClient::CompareSwap(const CMPDevice& device, uint32_t address, uint32_t 
                  [this, device, callback, address, expected, desired](Async::AsyncStatus status,
                                                                                                std::span<const uint8_t> payload) mutable {
         if (!IsCurrent(device)) {
-            callback(CMPStatus::Failed, 0);
+            callback(CMPStatus::Failed, 0, Async::CompareSwapDisposition::Unknown);
             return;
         }
         if (status != Async::AsyncStatus::kSuccess) {
             CMPTRACE("CompareSwap DONE: addr=0x%08x status=%{public}s (async FAIL)", address,
                      ASFW::Async::ToString(status));
-            callback(MapAsyncStatus(status), 0);
+            callback(MapAsyncStatus(status), 0, status == Async::AsyncStatus::kBusyRetryExhausted
+                    ? Async::CompareSwapDisposition::NotAccepted : Async::CompareSwapDisposition::Unknown);
             return;
         }
         if (payload.size() != sizeof(uint32_t)) {
             CMPTRACE("CompareSwap DONE: addr=0x%08x payload=%zu (SIZE FAIL)", address, payload.size());
-            callback(CMPStatus::Failed, 0);
+            callback(CMPStatus::Failed, 0, Async::CompareSwapDisposition::Unknown);
             return;
         }
         uint32_t raw = 0;
@@ -271,10 +272,10 @@ void CMPClient::CompareSwap(const CMPDevice& device, uint32_t address, uint32_t 
         CMPTRACE("CompareSwap DONE: addr=0x%08x expected=0x%08x desired=0x%08x observed=0x%08x (%{public}s)",
                  address, expected, desired, observed,
                  observed == expected ? "MATCH" : "MISMATCH");
-        callback(CMPStatus::Success, observed);
+        callback(CMPStatus::Success, observed, Async::CompareSwapDisposition::Response);
     });
     if (!handle) {
-        callback(CMPStatus::Failed, 0);
+        callback(CMPStatus::Failed, 0, Async::CompareSwapDisposition::NotAccepted);
     }
 }
 
@@ -343,7 +344,7 @@ void CMPClient::AttemptConnect(const LeaseKey& key, const CMPDevice& device, uin
         CMPTRACE("AttemptConnect: PCR=0x%08x → desired=0x%08x (p2p=1, ch=%u)", current, desired, channel);
         CompareSwap(device, PCRAddress(key.direction, key.plugNum), current, desired, speed,
                     [this, key, device, channel, speed, attempt, current, callback = std::move(callback)]
-                    (CMPStatus status, uint32_t observed) mutable {
+                    (CMPStatus status, uint32_t observed, Async::CompareSwapDisposition) mutable {
             if (status != CMPStatus::Success) {
                 CMPTRACE("AttemptConnect: CAS failed status=%u", status);
                 CompleteConnect(key, device, channel, status, std::move(callback));
@@ -394,7 +395,14 @@ void CMPClient::AttemptConnectWithOwnership(const LeaseKey& key, const CMPDevice
             }
             CompareSwap(device, PCRAddress(key.direction, key.plugNum), current, desired, speed,
                 [this, key, device, channel, speed, attempt, current,
-                 callback = std::move(callback)](CMPStatus status, uint32_t observed) mutable {
+                 callback = std::move(callback)](CMPStatus status, uint32_t observed, Async::CompareSwapDisposition disposition) mutable {
+                    if (disposition == Async::CompareSwapDisposition::NotAccepted) {
+                        CompleteConnect(key, device, channel, status,
+                            [callback = std::move(callback)](CMPStatus completed) mutable {
+                                callback(completed, MutationOwnership::None);
+                            });
+                        return;
+                    }
                     if (status != CMPStatus::Success) {
                         // The compare-swap was submitted but its mutation result
                         // is not positively known. Retain the connecting lease.
@@ -442,7 +450,7 @@ void CMPClient::AttemptDisconnect(const LeaseKey& key, const Lease& lease, uint8
         const uint32_t desired = PCRBits::SetP2P(current, 0);
         CompareSwap(lease.device, PCRAddress(key.direction, key.plugNum), current, desired, speed,
                     [this, key, lease, attempt, current, callback = std::move(callback)]
-                    (CMPStatus status, uint32_t observed) mutable {
+                    (CMPStatus status, uint32_t observed, Async::CompareSwapDisposition) mutable {
             if (status != CMPStatus::Success) {
                 CompleteDisconnect(key, status, std::move(callback));
                 return;

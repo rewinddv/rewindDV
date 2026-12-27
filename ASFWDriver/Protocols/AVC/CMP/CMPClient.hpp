@@ -99,7 +99,7 @@ private:
         LeaseState state;
     };
 
-    using CompareSwapCallback = std::function<void(CMPStatus, uint32_t observed)>;
+    using CompareSwapCallback = std::function<void(CMPStatus, uint32_t observed, Async::CompareSwapDisposition disposition)>;
 
     static constexpr uint8_t kMaxPlugNumber = 30;
     static constexpr uint8_t kMaxCompareSwapAttempts = 3;

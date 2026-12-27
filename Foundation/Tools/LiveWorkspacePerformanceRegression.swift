@@ -21,7 +21,7 @@ import Foundation
   let count = min(360,data.count/120000)
   let frames = (0..<count).map { data.subdata(in: ($0*120000)..<(($0+1)*120000)) }
   let live = LiveMonitorModel(muteAudio: true)
-  let root = UnifiedMonitorWorkspace(model: RewindDVModel(),installer: SystemExtensionInstaller(),playback: OfflineDVPlaybackModel(muteAudio: true),live: live,wholeTape: WholeTapeCaptureModel(),surgery: SurgeryModel())
+  let root = UnifiedMonitorWorkspace(model: RewindDVModel(),installer: SystemExtensionInstaller(),playback: OfflineDVPlaybackModel(muteAudio: true),live: live,wholeTape: WholeTapeCaptureModel(),rangeReview: ReviewedRangeModel(),surgery: SurgeryModel())
   let host = NSHostingView(rootView: root)
   let window = NSWindow(contentRect: NSRect(x: 30,y: 30,width: 1320,height: 810),styleMask: [.titled,.resizable],backing: .buffered,defer: false)
   window.title = "rewindDV OFFLINE workspace replay — saved DV, no deck access"

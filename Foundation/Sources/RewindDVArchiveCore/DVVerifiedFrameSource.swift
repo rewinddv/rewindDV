@@ -69,7 +69,7 @@ public actor DVVerifiedFrameSource {
       throw DVIngestError.invalidEvidence("selected frame hash differs from evidence map")
     }
     let inventory = try DVMetadataInventory.inspect(frame: bytes, ordinal: b.frameOrdinal, byteOffset: b.frameSourceByteOffset)
-    guard try DVBoundaryEvidence.inspect(frame: bytes, ordinal: b.frameOrdinal, sourceByteOffset: b.frameSourceByteOffset) == b,
+    guard try DVBoundaryEvidence.inspectValidated(inventory: inventory) == b,
       DVTapeEvidenceMapExporter.rawSubcodeEvidence(inventory) == record.rawSubcode,
       inventory.extents.count == record.metadataExtentCount else {
       throw DVIngestError.invalidEvidence("frame metadata differs from original bytes")

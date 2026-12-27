@@ -73,23 +73,41 @@ public struct DVSurgeryClip: Sendable {
     guard first >= 0, first < end, end <= timeline.frameCount else {
       throw DVPlaybackTimeline.Failure(reason: "Choose an end time after the start time, within the clip.")
     }
-    let cuts = [first] + segments.filter { $0.first > first && $0.first < end && (splitScenes || $0.formatBoundary) }.map(\.first) + [end]
-    return zip(cuts, cuts.dropFirst()).map { a, b in
-      let offset = timeline.frame(a).byteOffset
-      let byteEnd = b == timeline.frameCount ? timeline.byteCount : timeline.frame(b).byteOffset
-      return .init(firstFrame: a, endFrameExclusive: b, byteOffset: offset, byteCount: byteEnd - offset,
-        startSeconds: seconds(a), endSeconds: seconds(b), format: segments.last { $0.first <= a }!.format)
+    guard let initial = segments.lastIndex(where: { $0.first <= first }) else {
+      throw DVPlaybackTimeline.Failure(reason: "No segment covers the start of this range.")
     }
+    var result: [DVSurgeryByteExporter.Range] = []
+    var start = first, format = segments[initial].format
+    for segment in segments.dropFirst(initial + 1) {
+      if segment.first >= end { break }
+      guard splitScenes || segment.formatBoundary else { continue }
+      result.append(range(first: start, end: segment.first, format: format))
+      start = segment.first
+      format = segment.format
+    }
+    result.append(range(first: start, end: end, format: format))
+    return result
+  }
+
+  private func range(first: Int, end: Int, format: String) -> DVSurgeryByteExporter.Range {
+    let offset = timeline.frame(first).byteOffset
+    let byteEnd = end == timeline.frameCount ? timeline.byteCount : timeline.frame(end).byteOffset
+    return .init(firstFrame: first, endFrameExclusive: end, byteOffset: offset, byteCount: byteEnd - offset,
+      startSeconds: seconds(first), endSeconds: seconds(end), format: format)
   }
 
   /// Selection order cannot reorder or duplicate source segments.
   public func selectedRanges(_ ids: Set<Int>) throws -> [DVSurgeryByteExporter.Range] {
-    guard ids.isSubset(of: Set(segments.map(\.id))) else {
+    // Each segment already ends at the next scene or mandatory format change.
+    var result: [DVSurgeryByteExporter.Range] = []
+    result.reserveCapacity(min(ids.count, segments.count))
+    for segment in segments where ids.contains(segment.id) {
+      result.append(range(first: segment.first, end: segment.end, format: segment.format))
+    }
+    guard result.count == ids.count else {
       throw DVPlaybackTimeline.Failure(reason: "Segment selection no longer belongs to this clip.")
     }
-    return try segments.filter { ids.contains($0.id) }.flatMap {
-      try ranges(first: $0.first, end: $0.end, splitScenes: false)
-    }
+    return result
   }
 
   public static func parseTime(_ text: String) -> Double? {

@@ -232,6 +232,13 @@
         "bundle_manifest_sha256": "48282aa966126575550b88a02e9a9634d175950736825c12c574e6b4bbfc87e7"
       },
       "meaning": "Published exact App212/retained Driver203 preserved; bounded capture exposed host IRQ receive-service failure and reentry defects. Superseding development candidate is not physically qualified."
+    },
+    {
+      "product_version": "0.1.23",
+      "channel": "beta",
+      "app_build": 213,
+      "driver_build": 204,
+      "meaning": "Published Beta 0.1.23 used signed App213 and Driver204. Its bounded Sony capture observations apply only to that retained distribution."
     }
   ]
 }

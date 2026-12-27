@@ -1207,13 +1207,7 @@ kern_return_t IMPL(ASFWDriver, NewUserClient) {
         return kIOReturnNoResources;
     }
 
-    ret = client->Start(this);
-    if (ret != kIOReturnSuccess) {
-        ASFW_LOG(Controller, "NewUserClient Start failed: 0x%08x", ret);
-        client->release();
-        return ret;
-    }
-
+    // DriverKit delivers IOUserClient's Start and Stop lifecycle callbacks.
     *userClient = client;
     ASFW_LOG(Controller, "NewUserClient success (client=%p)", client);
     return kIOReturnSuccess;

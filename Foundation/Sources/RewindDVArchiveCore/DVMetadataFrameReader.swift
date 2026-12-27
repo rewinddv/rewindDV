@@ -25,8 +25,17 @@ public enum DVMetadataFrameReader {
       guard let tail = try input.read(upToCount: Int(count) - 80), tail.count == Int(count) - 80 else {
         throw DVIngestError.invalidEvidence("Source changed or frame read was incomplete")
       }
-      let inventory = try DVMetadataInventory.inspect(frame: header + tail, ordinal: index, byteOffset: offset)
-      if index == ordinal { return inventory }
+      let frame = header + tail
+      if index == ordinal {
+        return try DVMetadataInventory.inspect(frame: frame, ordinal: index, byteOffset: offset)
+      }
+      // Ordered frames need no pack expansion or digest when only counting
+      // preceding frames. The inventory also accepts unique reordered blocks.
+      do {
+        try DVRecordingEpoch.validateFrame(frame, offset: offset)
+      } catch {
+        _ = try DVMetadataInventory.inspect(frame: frame, ordinal: index, byteOffset: offset)
+      }
       offset += count
       index += 1
     }

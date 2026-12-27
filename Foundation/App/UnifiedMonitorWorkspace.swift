@@ -480,7 +480,7 @@ struct UnifiedMonitorWorkspace: View {
   @StateObject private var playbackFilePicker = PlaybackFilePicker()
   @State private var captureInspector = DVInspectorPresentationState()
   @State private var playbackInspector = DVInspectorPresentationState()
-  @StateObject private var rangeReview = ReviewedRangeModel()
+  @ObservedObject var rangeReview: ReviewedRangeModel
   @ObservedObject var surgery: SurgeryModel
 
   private var source: MonitorSource { model.monitorSource }
@@ -580,10 +580,8 @@ struct UnifiedMonitorWorkspace: View {
         DispatchQueue.main.async { chooseFile() }
       }
     }
-    .onChange(of: playback.sourceURL) { _, _ in rangeReview.reset() }
     .onDisappear {
       playbackFilePicker.cancel()
-      rangeReview.reset()
       playback.pause()
       // Navigation/layout disappearance is not operator STOP or a receive fault.
       // The session owner, not the view lifetime, ends live monitoring/ingest.

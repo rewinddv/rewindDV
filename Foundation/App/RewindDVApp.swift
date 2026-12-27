@@ -651,8 +651,8 @@ final class SystemExtensionInstaller: NSObject, ObservableObject,
   var isInFlight: Bool { state == .submitting || state == .pendingApproval }
 
   func submitActivation() {
-    guard Bundle.main.object(forInfoDictionaryKey: "RewindDVOfflineOnly") as? Bool != true else {
-      state = .failed("This offline-only distribution includes no DriverKit extension or activation capability.")
+    guard !RewindDVRuntimeOptions.hardwareDisabled else {
+      state = .failed("Driver activation is unavailable while hardware access is disabled.")
       return
     }
     guard !isInFlight else { return }
@@ -740,6 +740,7 @@ struct RewindDVApp: App {
   @State private var sidebarSelection: WorkspacePage? = .capture
   @StateObject private var installer = SystemExtensionInstaller()
   @StateObject private var playback = OfflineDVPlaybackModel()
+  @StateObject private var rangeReview = ReviewedRangeModel()
   @StateObject private var surgery = SurgeryModel()
   @State private var commandBridge = RewindDVCommandBridge()
   @StateObject private var live = LiveMonitorModel()
@@ -764,6 +765,7 @@ struct RewindDVApp: App {
           } icon: {
             Image(systemName: page.symbol)
           }.tag(page)
+            .disabled(model.controlLockedOut && page != .diagnostics && page != .capture)
             .accessibilityIdentifier("sidebar-\(page.accessibilityID)")
         }
         .accessibilityIdentifier("primary-sidebar")
@@ -773,7 +775,7 @@ struct RewindDVApp: App {
         .onChange(of: model.page) { _, page in
           if sidebarSelection != page { sidebarSelection = page }
         }
-        .disabled(model.navigationLocked || installer.isInFlight || live.active || live.busy)
+        .disabled(model.isBusy || model.wholeTapeActive || model.requiresSupervisedStop || installer.isInFlight || live.active || live.busy)
         .navigationTitle(productTitle)
       } detail: {
         Group {
@@ -782,7 +784,7 @@ struct RewindDVApp: App {
             UnifiedMonitorWorkspace(
               model: model,
               installer: installer,
-              playback: playback, live: live, wholeTape: wholeTape, surgery: surgery)
+              playback: playback, live: live, wholeTape: wholeTape, rangeReview: rangeReview, surgery: surgery)
           case .archives:
             ArchivesPage(model: model, tapeMap: tapeMap, recovery: recoveryPlanner, multiPass: multiPass,
               forensicPrefix: forensicPrefix, live: live, wholeTape: wholeTape, interactionLocked: interactionLocked)
@@ -799,6 +801,7 @@ struct RewindDVApp: App {
         .frame(minWidth: 760, minHeight: 560)
         .background(WorkspaceWindowPresentation())
       }
+      .onChange(of: playback.sessionID) { _, _ in rangeReview.reset() }
       .onAppear {
         appDelegate.bind(model: model, live: live)
         commandBridge.start(model: model, playback: playback, surgery: surgery,
@@ -1065,7 +1068,7 @@ private struct ArchivesPage: View {
   var body: some View {
     ScrollView {
       VStack(alignment: .leading, spacing: 20) {
-        Text("ANALYSIS & RECOVERY").font(.largeTitle.bold()).foregroundStyle(.white)
+        Text("ANALYSIS & RECOVERY").font(.largeTitle.bold()).foregroundStyle(.primary)
         Text("Read-only inspection and explicitly supervised recovery. Source evidence is never overwritten.")
           .foregroundStyle(.secondary)
 
@@ -1182,10 +1185,10 @@ private struct DiagnosticsPage: View {
   private var diagnosticsContent: some View {
     ScrollView {
       VStack(alignment: .leading, spacing: 20) {
-        Text("DIAGNOSTICS").font(.largeTitle.bold()).foregroundStyle(.white)
+        Text("DIAGNOSTICS").font(.largeTitle.bold()).foregroundStyle(.primary)
         HStack {
           Button("Activate Driver…") { showActivationConfirmation = true }
-            .disabled(activationLocked || installer.isInFlight)
+            .disabled(activationLocked || installer.isInFlight || RewindDVRuntimeOptions.hardwareDisabled)
             .accessibilityIdentifier("activate-driver")
           Button("Open Driver Settings…") { installer.openDriverSettings() }
             .disabled(activationLocked)
@@ -1218,7 +1221,7 @@ private struct DiagnosticsPage: View {
             Button("Resume transport observations") { model.resumePassiveObservationsAfterArchive(live: live, installer: installer) }
               .disabled(!model.canResumePassiveObservations)
               .accessibilityIdentifier("resume-transport-observations")
-          }.disabled(activationLocked || installer.isInFlight)
+          }.disabled(activationLocked || installer.isInFlight || RewindDVRuntimeOptions.hardwareDisabled)
           Text(model.passiveArchiveStatus).font(.caption).textSelection(.enabled)
         }
         ArchiveSection("Candidate identity") {
@@ -1270,23 +1273,6 @@ private struct DiagnosticsPage: View {
     }
     .background(Color(nsColor: .windowBackgroundColor))
     .accessibilityIdentifier("diagnostics-page")
-  }
-}
-
-private struct StateTile: View {
-  let title: String
-  let value: String
-  let symbol: String
-
-  var body: some View {
-    VStack(alignment: .leading, spacing: 10) {
-      Label(title, systemImage: symbol).font(.caption.weight(.semibold)).foregroundStyle(.secondary)
-      Text(value.replacingOccurrences(of: "_", with: " ").capitalized)
-        .font(.title3.weight(.semibold))
-    }
-    .frame(maxWidth: .infinity, alignment: .leading)
-    .padding(16)
-    .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 14))
   }
 }
 

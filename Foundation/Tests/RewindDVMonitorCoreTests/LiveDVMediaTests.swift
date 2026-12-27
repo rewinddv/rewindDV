@@ -79,6 +79,21 @@ private func mediaFixture(pal: Bool = false, rate: Int = 0, nonlinear: Bool = fa
   #expect(pcm[30] == 101); #expect(pcm[2] == 202); #expect(pcm[65] == 303)
 }
 
+@Test(arguments: [false, true]) func liveUntransmittedAudioRetainsPictureWithoutPCM(pal: Bool) throws {
+  for sequence in [0, 1, pal ? 11 : 9] {
+    var frame = mediaFixture(pal: pal)
+    frame[sequence * 12000 + 5] |= 0x80
+    let lastVAUX = frame.count - 12000 + 3 * 80
+    frame[lastVAUX + 3] = 0x61
+    frame[lastVAUX + 5] = 2
+    let media = try #require(LiveDVMedia(frame: frame))
+    #expect(media.isPAL == pal)
+    #expect(media.widescreen == true)
+    #expect(media.audio == nil)
+    #expect(media.pcm16(frame: frame) == nil)
+  }
+}
+
 @Test func liveUnknownConflictingAndErrorAudioDoesNotBorrowRate() throws {
   var frame = mediaFixture()
   let secondPack = 12000 + 6 * 80 + 3

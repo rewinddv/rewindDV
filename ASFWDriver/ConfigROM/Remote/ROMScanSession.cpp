@@ -648,7 +648,8 @@ void ROMScanSession::StartRootDirRead(ROMScanNodeStateMachine& node) {
         return;
     }
 
-    node.SetRetriesLeft(params_.perStepRetries);
+    // A successful BIB reread must preserve the root failure budget.
+    node.BeginRootDirectoryReads(params_.perStepRetries);
     ++inflight_;
 
     auto weakSelf = weak_from_this();

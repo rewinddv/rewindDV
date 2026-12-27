@@ -107,6 +107,13 @@ def source_inputs(repo, revision):
     return result
 
 
+def driver_implementation_inputs(inventory):
+    # Preserve full historical receipts. The build contract independently hashes
+    # every explicit target input, even if a fixture is later added to the DEXT.
+    return {path: digest for path, digest in inventory.items()
+            if not (path.startswith('Foundation/DriverPolicy/Tests/') and path.endswith('.cpp'))}
+
+
 def verify_retained(driver, identity, repo, receipt):
     binding = identity.get('driver_reuse')
     if not binding:
@@ -121,7 +128,9 @@ def verify_retained(driver, identity, repo, receipt):
     if receipt.get('source_revision') != binding['source_revision'] or receipt.get('bundle_manifest_sha256') != binding['bundle_manifest_sha256']:
         raise ValueError('Retained driver receipt differs from identity binding')
     expected = source_inputs(repo, binding['source_revision'])
-    if receipt.get('source_inputs') != expected or source_inputs(repo, 'HEAD') != expected:
+    if receipt.get('source_inputs') != expected:
+        raise ValueError('Retained driver receipt differs from pinned source inputs')
+    if driver_implementation_inputs(source_inputs(repo, 'HEAD')) != driver_implementation_inputs(expected):
         raise ValueError('Driver implementation/entitlements changed; a new driver identity is required')
     subprocess.run(['codesign', '--verify', '--strict', str(driver)], check=True)
     return bundle_manifest(driver)
@@ -170,3 +179,19 @@ def app_only_project(project):
                 raise ValueError('Unexpected host path in app-only projection')
             settings[key] = str((source_root / path).resolve())
     return data
+
+
+def write_app_only_project(original_project, project):
+    project.mkdir()
+    projected = project / 'project.pbxproj'
+    projected.write_bytes(plistlib.dumps(app_only_project(original_project)))
+    return projected
+
+
+if __name__ == '__main__':
+    import argparse
+    parser = argparse.ArgumentParser(description='Generate an unsigned host-only Xcode build graph')
+    parser.add_argument('destination', type=Path)
+    args = parser.parse_args()
+    original = Path(__file__).resolve().parents[1] / 'RewindDV.xcodeproj/project.pbxproj'
+    write_app_only_project(original, args.destination)

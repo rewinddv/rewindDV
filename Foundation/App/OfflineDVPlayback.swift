@@ -178,7 +178,7 @@ final class OfflineDVPlaybackModel: ObservableObject {
   private let audioRenderer = AVSampleBufferAudioRenderer()
   private let synchronizer = AVSampleBufferRenderSynchronizer()
   private var inspection: AssetInspection?
-  private var sessionID = UUID()
+  private(set) var sessionID = UUID()
   private(set) var renderGeneration: UInt64 = 0
   // Read-only, non-published diagnostics for presentation regression checks.
   private(set) var lastQueuedViewingMode: DVViewingMode = .standard
@@ -188,7 +188,6 @@ final class OfflineDVPlaybackModel: ObservableObject {
   private var indexTask: Task<Void, Never>?
   private var indexProgressTask: Task<Void, Never>?
   @Published private(set) var isIndexing = false
-  private var verificationTask: Task<Void, Never>?
   private var playbackTask: Task<Void, Never>?
   private var clockTask: Task<Void, Never>?
   private var playbackPumpIsActive = false
@@ -219,7 +218,6 @@ final class OfflineDVPlaybackModel: ObservableObject {
     loadTask?.cancel()
     indexTask?.cancel()
     indexProgressTask?.cancel()
-    verificationTask?.cancel()
     playbackTask?.cancel()
     clockTask?.cancel()
   }
@@ -472,11 +470,9 @@ final class OfflineDVPlaybackModel: ObservableObject {
     indexTask?.cancel(); indexTask = nil
     indexProgressTask?.cancel(); indexProgressTask = nil
     isIndexing = false
-    verificationTask?.cancel()
     playbackTask?.cancel()
     clockTask?.cancel()
     loadTask = nil
-    verificationTask = nil
     playbackTask = nil
     clockTask = nil
     playbackPumpIsActive = false

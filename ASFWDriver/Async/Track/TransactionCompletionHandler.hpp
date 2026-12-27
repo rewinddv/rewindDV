@@ -46,7 +46,7 @@ public:
      * \par State Transitions
      * - ackCode==0x1 (pending): ATCompleted → AwaitingAR (wait for AR response)
      * - ackCode==0x0 (complete): ATCompleted → Completed (immediate completion)
-     * - ackCode==0x4-0x6 (busy): ATCompleted (stay, timeout will retry)
+     * - authoritative ACK_BUSY event: fail the exact request with kIOReturnBusy
      * - ackCode==0xF (timeout): ATCompleted → Failed
      * - eventCode errors: ATCompleted → Failed
      *
@@ -54,7 +54,7 @@ public:
      * Per IEEE 1394-1995 section 6.2.4.3, ACK codes determine transaction flow:
      * - ack_pending (0x1): Split transaction, wait for response packet
      * - ack_complete (0x0): Unified transaction, done immediately
-     * - ack_busy_X/A/B (0x4-0x6): Retry after backoff
+     * - ack_busy_X/A/B: the completed link operation exhausted its hardware retries
      */
     void OnATCompletion(const TxCompletion& rawComp) noexcept {
         if (!txnMgr_) {
@@ -130,6 +130,16 @@ public:
                 postResult.action = ATPostAction::kCompletePhySuccess;
                 postResult.transitionTag1 = "OnATCompletion: phy";
                 postResult.transitionTag2 = "OnATCompletion: phy";
+                return;
+            }
+
+            // OHCI has finished this exact request, including its hardware retries.
+            // A busy target did not accept it and owes no split response.
+            if (comp.eventCode == OHCIEventCode::kAckBusyX ||
+                comp.eventCode == OHCIEventCode::kAckBusyA ||
+                comp.eventCode == OHCIEventCode::kAckBusyB) {
+                postResult.action = ATPostAction::kTargetBusy;
+                postResult.postKr = kIOReturnBusy;
                 return;
             }
 
@@ -306,6 +316,7 @@ private:
         kCompleteError,
         kCompleteTimeout,
         kCompleteCancelled,
+        kTargetBusy,
         kCompletePhySuccess,
     };
 
@@ -464,6 +475,9 @@ private:
                 txnPtr->TransitionTo(TransactionState::Failed,
                                      postResult.transitionTag2 ? postResult.transitionTag2 : "OnATCompletion");
                 break;
+            case ATPostAction::kTargetBusy:
+                txnPtr->TransitionTo(TransactionState::Failed, "Target busy after OHCI retries");
+                break;
             case ATPostAction::kCompleteCancelled:
                 txnPtr->TransitionTo(TransactionState::Cancelled,
                                      postResult.transitionTag1 ? postResult.transitionTag1 : "OnATCompletion");
@@ -475,7 +489,8 @@ private:
         if (labelAllocator_) {
             labelAllocator_->CompleteLogical(label.value,
                 postResult.action != ATPostAction::kCompleteSuccess &&
-                postResult.action != ATPostAction::kCompletePhySuccess);
+                postResult.action != ATPostAction::kCompletePhySuccess &&
+                postResult.action != ATPostAction::kTargetBusy);
         }
 
         switch (postResult.action) {
@@ -484,6 +499,7 @@ private:
             case ATPostAction::kCompleteError:
             case ATPostAction::kCompleteTimeout:
             case ATPostAction::kCompleteCancelled:
+            case ATPostAction::kTargetBusy:
                 txnPtr->InvokeResponseHandler(postResult.postKr, 0xFF, {});
                 break;
             case ATPostAction::kNone:

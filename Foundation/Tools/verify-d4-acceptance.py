@@ -27,8 +27,7 @@ def main():
     output.mkdir(parents=True, exist_ok=False)
     receipt = {'result': 'FAIL', 'historical_classification': 'NOT_RUN', 'runs': []}
     env = os.environ.copy()
-    env.update(DEVELOPER_DIR='/Applications/Xcode.app/Contents/Developer',
-               CLANG_MODULE_CACHE_PATH=str(output/'module-cache'),
+    env.update(CLANG_MODULE_CACHE_PATH=str(output/'module-cache'),
                ASAN_OPTIONS='abort_on_error=1:halt_on_error=1:detect_stack_use_after_return=1',
                UBSAN_OPTIONS='halt_on_error=1:print_stacktrace=1')
     # An inherited filter or repetition count must not turn acceptance into an empty run.

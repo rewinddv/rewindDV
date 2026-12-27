@@ -11,7 +11,13 @@ xcrun --sdk macosx clang++ -std=c++20 -Wall -Wextra -Werror -I. \
 ruby -e '
   path = "ASFWDriver/Controller/ControllerCoreInterrupts.cpp"
   source = File.read(path)
-  abort "caller contract changed" unless source.include?("const std::string eventDecode = DiagnosticLogger::DecodeInterruptEvents(events);") && source.include?(%q{ASFW_LOG_V3(Controller, "%{public}s", eventDecode.c_str());})
+  expected = <<~CPP
+    if (ASFW_GET_VERBOSITY(Controller) >= 3) {
+        const std::string eventDecode = DiagnosticLogger::DecodeInterruptEvents(events);
+        ASFW_LOG(Controller, "%{public}s", eventDecode.c_str());
+    }
+  CPP
+  abort "interrupt formatting must stay inside the verbose guard" unless source.split.join(" ").include?(expected.split.join(" "))
   uses = Dir["ASFWDriver/**/*.{cpp,hpp}"].flat_map { |p| File.readlines(p).select { |l| l.include?("DiagnosticLogger::") }.map { |l| [p,l] } }
   abort "unexpected diagnostic API use" unless uses.size == 2
   puts "Interrupt diagnostic production caller contract PASS"

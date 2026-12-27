@@ -10,7 +10,7 @@ import sys
 sys.dont_write_bytecode = True
 import product_identity as p
 
-EXPECTED = {'product_version': '0.1.23', 'channel': 'beta', 'app_build': 213, 'driver_build': 204}
+EXPECTED = {'product_version': '0.1.24', 'channel': 'beta', 'app_build': 214, 'driver_build': 205}
 HISTORY = [{'product_version':'0.1.4', 'app_build':194, 'driver_build':197}]
 BASE = {'product_version':'0.1.9','channel':'beta','app_build':199,'driver_build':202}
 
@@ -78,8 +78,8 @@ class IdentityTests(unittest.TestCase):
     def bundle(self, root):
         app = root/'RewindDV.app'; driver=app/'Contents/Library/SystemExtensions/net.rewinddigital.RewindDV.Driver.dext'
         driver.mkdir(parents=True); (app/'Contents/MacOS').mkdir()
-        a={'CFBundleIdentifier':'net.rewinddigital.RewindDV','CFBundleShortVersionString':'0.1.23','CFBundleVersion':'213','RewindDVAlphaVersion':'0.1.23','RewindDVProductVersion':'0.1.23','RewindDVReleaseChannel':'beta','RewindDVRequiredDriverBuild':'204','RewindDVRequiredDriverVersion':'0.1.23'}
-        d={'CFBundleIdentifier':'net.rewinddigital.RewindDV.Driver','CFBundleShortVersionString':'0.1.23','CFBundleVersion':'204','IOKitPersonalities':{'RewindDVFoundationController':{'FoundationBuildNumber':'204'}}}
+        a={'CFBundleIdentifier':'net.rewinddigital.RewindDV','CFBundleShortVersionString':'0.1.24','CFBundleVersion':'214','RewindDVAlphaVersion':'0.1.24','RewindDVProductVersion':'0.1.24','RewindDVReleaseChannel':'beta','RewindDVRequiredDriverBuild':'205','RewindDVRequiredDriverVersion':'0.1.24'}
+        d={'CFBundleIdentifier':'net.rewinddigital.RewindDV.Driver','CFBundleShortVersionString':'0.1.24','CFBundleVersion':'205','IOKitPersonalities':{'RewindDVFoundationController':{'FoundationBuildNumber':'205'}}}
         (app/'Contents/Info.plist').write_bytes(plistlib.dumps(a));(driver/'Info.plist').write_bytes(plistlib.dumps(d))
         (app/'Contents/MacOS/RewindDV').write_bytes(b'app fixture');(driver/'net.rewinddigital.RewindDV.Driver').write_bytes(b'driver fixture')
         return app,a
@@ -88,7 +88,7 @@ class IdentityTests(unittest.TestCase):
             app,a=self.bundle(Path(tmp));identity=copy.deepcopy(EXPECTED)
             driver=app/'Contents/Library/SystemExtensions/net.rewinddigital.RewindDV.Driver.dext'
             result=p.bundle_identity(app,identity)
-            self.assertEqual(result['package_name'],'rewindDV-beta-0.1.23-App213-Driver204.zip')
+            self.assertEqual(result['package_name'],'rewindDV-beta-0.1.24-App214-Driver205.zip')
             for key,bad in [('RewindDVRequiredDriverBuild','194'),('CFBundleShortVersionString','0.1.0'),('CFBundleVersion','195'),('RewindDVReleaseChannel','alpha')]:
                 with self.subTest(key=key):
                     (app/'Contents/Info.plist').write_bytes(plistlib.dumps(dict(a,**{key:bad})))

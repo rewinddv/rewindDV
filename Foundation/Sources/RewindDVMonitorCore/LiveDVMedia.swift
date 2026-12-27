@@ -54,6 +54,10 @@ public struct LiveDVMedia: Sendable {
             }
           }
         }
+        // Match saved playback. An untransmitted audio section cannot supply
+        // monitor PCM, even if repeated AAUX packs describe a usable rate.
+        if p[base + 5] & 0x80 != 0 { invalidAudio = true }
+        guard !invalidAudio else { continue }
         for block in 0..<9 {
           let at = base + (6 + block * 16) * 80 + 3
           guard p[at] == 0x50 else { continue }

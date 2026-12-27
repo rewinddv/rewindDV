@@ -135,6 +135,8 @@ public struct DVIngestProgress: Equatable, Sendable {
 /// Final verification.json is the completion marker; failures retain partial
 /// evidence, and neither source captures nor existing destinations are replaced.
 public enum DVIngestExporter {
+  private static let sourceDamageStatement = "unknown; complete DIF structure does not prove pristine video or audio; original DIF bytes preserved"
+
   /// Legacy compatibility is an explicit offline forensic option. App capture
   /// finalization must retain the default, which requires one bound final status.
   public static func exportClosedFlight(
@@ -152,137 +154,40 @@ public enum DVIngestExporter {
     let journalURL = directory.appendingPathComponent("flight.ndjson")
     progress?(DVIngestProgress(phase: .validatingEvidence, completedBytes: 0, totalBytes: 0,
       overallCompletedBytes: 0, overallTotalBytes: 0))
-    let journal = try readJournal(journalURL, allowLegacyStoppedSnapshot: allowLegacyStoppedSnapshot, allowBusResetSegment: allowBusResetSegment)
+    let journalFile = try FlightInput(journalURL)
+    let journal = try readJournal(journalFile.handle, allowLegacyStoppedSnapshot: allowLegacyStoppedSnapshot, allowBusResetSegment: allowBusResetSegment)
     let terminal = journal.status
     let rawURL = directory.appendingPathComponent("receive.records.raw")
-    let source = try regularReader(rawURL)
-    defer { try? source.close() }
-    let reader = RecordReader(source)
-    guard try reader.readExactly(8) == Data("RDRXLOG1".utf8) else {
-      throw DVIngestError.invalidEvidence("raw file magic mismatch")
-    }
+    let rawFile = try FlightInput(rawURL)
     let frameURL = directory.appendingPathComponent("frames.ndjson.partial")
-    let frameWriter = try exclusiveWriter(frameURL)
-    defer { try? frameWriter.close() }
+    var frameWriter: FileHandle?
+    defer { try? frameWriter?.close() }
     var dvWriter: FileHandle?
     defer { try? dvWriter?.close() }
-    var assembler = DVDIFPacketAssembler()
-    var records: UInt64 = 0, recordBytes: UInt64 = 0, frameCount: UInt64 = 0, dvBytes: UInt64 = 0
-    var lastObserved: UInt64 = 0, lastLoss: UInt64 = 0
-    var transportGapEvents: UInt64 = 0
-    var intervalStart: UInt64 = 1, intervalOffset: UInt64 = 8
-    var rawHash = SHA256(), dvHash = SHA256(), frameManifestHash = SHA256()
+    var frameManifestHash = SHA256()
     var frameManifestBytes: UInt64 = 0
-    let estimatedWork = journal.closed.recordBytes.multipliedReportingOverflow(by: 3)
-    let estimatedOverall = estimatedWork.overflow ? UInt64.max : estimatedWork.partialValue
-    var lastReconstructionProgress: UInt64 = 0
-    progress?(DVIngestProgress(phase: .reconstructingNativeDV, completedBytes: 0,
-      totalBytes: journal.closed.recordBytes, overallCompletedBytes: 0,
-      overallTotalBytes: estimatedOverall))
-    var legacyPrefixVerified = journal.legacyPrefix == nil
-    if let prefix = journal.legacyPrefix, prefix.recordBytes == 0 {
-      guard prefix.recordSHA256 == hex(SHA256.hash(data: Data())) else {
-        throw DVIngestError.invalidEvidence("legacy stop event empty-prefix hash mismatch")
+    let scan = try scanFlight(rawFile.handle, journal: journal, progress: progress, didReadMagic: {
+      frameWriter = try exclusiveWriter(frameURL)
+    }) {
+      frame, entry in
+      if dvWriter == nil {
+        dvWriter = try exclusiveWriter(directory.appendingPathComponent("capture.dv.partial"))
       }
-      legacyPrefixVerified = true
+      try dvWriter!.write(contentsOf: frame)
+      let frameManifestLine = try encode(entry) + Data([10])
+      try frameWriter!.write(contentsOf: frameManifestLine)
+      frameManifestHash.update(data: frameManifestLine)
+      frameManifestBytes += UInt64(frameManifestLine.count)
     }
-    // Drain read, assembly and metadata temporaries per record; retain only streaming state.
-    while true {
-      try Task.checkCancellation()
-      let processed = try autoreleasepool { () throws -> Bool in
-        guard let header = try reader.readExactly(64) else { return false }
-        let sequence = integer(header, 0, UInt64.self)
-        let epoch = integer(header, 8, UInt64.self)
-        let payloadCount = integer(header, 36, UInt32.self)
-        let observed = integer(header, 40, UInt64.self)
-        let loss = integer(header, 48, UInt64.self)
-        guard records < UInt64.max, sequence == records + 1, epoch == terminal.epoch,
-          payloadCount <= 4096, integer(header, 56, UInt32.self) == 1,
-          integer(header, 60, UInt32.self) == 0,
-          observed > lastObserved, loss >= lastLoss,
-          observed >= sequence, observed - sequence == loss,
-          sequence <= terminal.write, loss <= terminal.drops
-        else { throw DVIngestError.invalidEvidence("record sequence, epoch, loss or header guard failed") }
-        let payload = payloadCount == 0 ? Data() : try reader.readExactly(Int(payloadCount))
-        guard let payload else { throw DVIngestError.invalidEvidence("missing record payload") }
-        rawHash.update(data: header)
-        rawHash.update(data: payload)
-        let recordOffset = 8 + recordBytes
-        recordBytes += UInt64(64 + payload.count)
-        if let prefix = journal.legacyPrefix, !legacyPrefixVerified,
-          recordBytes >= prefix.recordBytes {
-          guard recordBytes == prefix.recordBytes,
-            hex(rawHash.finalize()) == prefix.recordSHA256 else {
-            throw DVIngestError.invalidEvidence("legacy stop event prefix boundary or hash mismatch")
-          }
-          legacyPrefixVerified = true
-        }
-        records = sequence
-        if recordBytes - lastReconstructionProgress >= 1_048_576 {
-          lastReconstructionProgress = recordBytes
-          progress?(DVIngestProgress(phase: .reconstructingNativeDV,
-            completedBytes: min(recordBytes, journal.closed.recordBytes),
-            totalBytes: journal.closed.recordBytes,
-            overallCompletedBytes: min(recordBytes, estimatedOverall),
-            overallTotalBytes: estimatedOverall))
-        }
-        if loss != lastLoss { assembler.markTransportGap(); transportGapEvents += 1 }
-        lastObserved = observed
-        lastLoss = loss
-        let frames = assembler.consumePreservedPacket(payload,
-          transferStatus: integer(header, 32, UInt16.self), expectedSourceNode: terminal.node)
-        for frame in frames {
-          guard frame.count == 120_000 || frame.count == 144_000 else {
-            throw DVIngestError.invalidEvidence("assembler returned a non-DV25 frame")
-          }
-          if dvWriter == nil {
-            dvWriter = try exclusiveWriter(directory.appendingPathComponent("capture.dv.partial"))
-          }
-          let metadata = DVCaptureMetadataEpochAnalyzer.analyze(data: frame)
-          guard metadata.completeFrameCount == 1, let observation = metadata.frames.first else {
-            throw DVIngestError.invalidEvidence("complete frame failed independent DIF structure analysis")
-          }
-          // Per-frame analysis bounds metadata memory regardless of capture length.
-          // Pack offsets are relative to this frame, explicitly recorded below.
-          let entry = FrameEntry(frameOrdinal: frameCount, fileByteOffset: dvBytes,
-            byteCount: UInt64(frame.count), SHA256: hex(SHA256.hash(data: frame)),
-            firstRecordSequence: intervalStart, lastRecordSequence: sequence,
-            rawIntervalStartByteOffset: intervalOffset,
-            rawIntervalEndByteOffsetExclusive: 8 + recordBytes,
-            receiveEpoch: terminal.epoch, routeWireBase64: terminal.route.base64EncodedString(),
-            sourceMetadata: observation)
-          try dvWriter!.write(contentsOf: frame)
-          dvHash.update(data: frame)
-          let frameManifestLine = try encode(entry) + Data([10])
-          try frameWriter.write(contentsOf: frameManifestLine)
-          frameManifestHash.update(data: frameManifestLine)
-          frameManifestBytes += UInt64(frameManifestLine.count)
-          frameCount += 1
-          dvBytes += UInt64(frame.count)
-          // A packet may contain the end of this frame and the next frame's start.
-          intervalStart = sequence
-          intervalOffset = recordOffset
-        }
-        return true
-      }
-      if !processed { break }
-    }
-    if terminal.drops > lastLoss { assembler.markTransportGap(); transportGapEvents += 1 }
-    assembler.finish()
-    let sourceSHA = hex(rawHash.finalize())
-    guard legacyPrefixVerified, records == terminal.write, recordBytes == journal.closed.recordBytes,
-      sourceSHA == journal.closed.recordSHA256,
-      terminal.seen >= lastObserved, terminal.drops >= lastLoss
-    else { throw DVIngestError.invalidEvidence("terminal counters or journal raw integrity mismatch") }
-    try frameWriter.synchronize()
-    try frameWriter.close()
+    let (records, recordBytes, frameCount, dvBytes, sourceSHA, nativeSHA, assembler, transportGapEvents) = scan
+    try frameWriter!.synchronize()
+    try frameWriter!.close()
     try dvWriter?.synchronize()
     try dvWriter?.close()
     dvWriter = nil
     let finalRecordBytes = recordBytes
     let finalDVBytes = dvBytes
     let finalFrameManifestBytes = frameManifestBytes
-    let nativeSHA = frameCount == 0 ? nil : hex(dvHash.finalize())
     let exactTotal = safeProgressTotal(finalRecordBytes, finalRecordBytes,
       finalDVBytes, finalFrameManifestBytes)
     if let nativeSHA {
@@ -337,7 +242,7 @@ public enum DVIngestExporter {
       rawTransportGapEvents: transportGapEvents,
       integritySHA256Verified: true, nativeDVRereadVerified: nativeSHA != nil,
       hardwareContinuity: "unknown", exactLostFrameCount: nil,
-      sourceMediaDamage: "unknown; complete DIF structure does not prove pristine video or audio; original DIF bytes preserved",
+      sourceMediaDamage: sourceDamageStatement,
       captureFile: nativeSHA == nil ? nil : "capture.dv", frameManifestFile: "frames.ndjson",
       verificationFile: "verification.json", finalStatusWireBase64: terminal.wire.base64EncodedString())
     result.dbcDiscontinuitiesAfterEmptyPackets = assembler.dbcDiscontinuitiesAfterEmptyPackets
@@ -362,6 +267,8 @@ public enum DVIngestExporter {
           try promote(name, in: directory, expectedBytes: frameManifestBytes,
             expectedSHA256: frameManifestSHA, cancellable: true)
         case "verification.json":
+          try rawFile.requireUnchanged()
+          try journalFile.requireUnchanged()
           try promote(name, in: directory, expectedBytes: UInt64(verificationBytes.count),
             expectedSHA256: hex(SHA256.hash(data: verificationBytes)))
         default:
@@ -421,13 +328,58 @@ public enum DVIngestExporter {
         throw DVIngestError.invalidEvidence("native DV verification fields are invalid")
       }
     }
-    let raw = try hashFile(directory.appendingPathComponent("receive.records.raw"), skipMagic: true)
-    let journal = try hashFile(directory.appendingPathComponent("flight.ndjson"))
-    guard raw.bytes == result.rawRecordBytes, raw.sha == result.rawRecordSHA256,
-      journal.sha == result.journalSHA256 else {
-      throw DVIngestError.invalidEvidence("raw flight or journal changed before resumed publication")
+    let journalFile = try FlightInput(directory.appendingPathComponent("flight.ndjson"))
+    let rawFile = try FlightInput(directory.appendingPathComponent("receive.records.raw"))
+    let journal = try readJournal(journalFile.handle,
+      allowLegacyStoppedSnapshot: result.legacyStoppedSnapshotUsed, allowBusResetSegment: true)
+    let status = journal.status
+    guard journal.sha == result.journalSHA256, status.wire == Data(base64Encoded: result.finalStatusWireBase64),
+      journal.finalStatusBound == result.finalAcknowledgementConfirmed,
+      journal.finalStatusBound != result.legacyStoppedSnapshotUsed,
+      status.drops == result.knownDroppedPackets, status.oversized == result.oversizedPackets,
+      result.hardwareContinuity == "unknown", result.exactLostFrameCount == nil,
+      result.sourceMediaDamage == sourceDamageStatement else {
+      throw DVIngestError.invalidEvidence("verification report disagrees with terminal journal evidence")
+    }
+    let ledgerURL = directory.appendingPathComponent("frames.ndjson")
+    let ledger = try LedgerReader(pathExists(ledgerURL) ? ledgerURL : ledgerURL.appendingPathExtension("partial"))
+    let scan = try scanFlight(rawFile.handle, journal: journal) {
+      frame, actual in
+      guard let entry = try ledger.next(), entry.schemaVersion == actual.schemaVersion,
+        entry.provenanceInterval == actual.provenanceInterval,
+        entry.metadataCoordinates == actual.metadataCoordinates,
+        entry.sourceMetadata.audioSampleRate == actual.sourceMetadata.audioSampleRate ||
+          (actual.sourceMetadata.audioSampleRate == .malformed &&
+           entry.sourceMetadata.audioSampleRate == DVCaptureMetadataEpochAnalyzer.versionOneAudioRate(of: frame)),
+        entry.sourceMetadata.fileByteOffset == actual.sourceMetadata.fileByteOffset,
+        entry.sourceMetadata.sourceFrameOrdinal == actual.sourceMetadata.sourceFrameOrdinal,
+        entry.sourceMetadata.byteCount == actual.sourceMetadata.byteCount,
+        entry.sourceMetadata.aauxSourcePacks == actual.sourceMetadata.aauxSourcePacks,
+        entry.sourceMetadata.sourceTimecodePacks == actual.sourceMetadata.sourceTimecodePacks,
+        entry.frameOrdinal == actual.frameOrdinal, entry.fileByteOffset == actual.fileByteOffset,
+        entry.byteCount == actual.byteCount, entry.SHA256 == actual.SHA256,
+        entry.firstRecordSequence == actual.firstRecordSequence, entry.lastRecordSequence == actual.lastRecordSequence,
+        entry.rawIntervalStartByteOffset == actual.rawIntervalStartByteOffset,
+        entry.rawIntervalEndByteOffsetExclusive == actual.rawIntervalEndByteOffsetExclusive,
+        entry.receiveEpoch == actual.receiveEpoch, entry.routeWireBase64 == actual.routeWireBase64 else {
+        throw DVIngestError.invalidEvidence("frame manifest disagrees with the raw flight")
+      }
+    }
+    let assembly = scan.assembler
+    guard try ledger.next() == nil, result.completeDVFrames == scan.frames,
+      result.rawRecordCount == scan.records, result.rawRecordBytes == scan.recordBytes,
+      result.rawRecordSHA256 == scan.rawSHA, result.dvBytes == scan.dvBytes,
+      result.nativeDVSHA256 == scan.nativeSHA, result.nativeDVRereadVerified == (scan.nativeSHA != nil),
+      result.CIPDiscontinuities == assembly.discontinuities - scan.gaps,
+      result.rawTransportGapEvents == scan.gaps, result.rejectedPackets == assembly.rejectedPackets,
+      result.incompleteFrames == assembly.incompleteFrames,
+      result.dbcDiscontinuitiesAfterEmptyPackets.map({ $0 == assembly.dbcDiscontinuitiesAfterEmptyPackets }) ?? true,
+      result.dbcDiscontinuitiesDiscardingPartialFrames.map({ $0 == assembly.dbcDiscontinuitiesDiscardingPartialFrames }) ?? true,
+      result.terminalPartialFrames.map({ $0 == assembly.terminalPartialFrames }) ?? true else {
+      throw DVIngestError.invalidEvidence("verification report disagrees with reconstructed flight evidence")
     }
 
+    var promotedMarker = false
     func publishOrVerify(_ name: String, bytes: UInt64, sha: String) throws {
       let partial = directory.appendingPathComponent(name + ".partial")
       let final = directory.appendingPathComponent(name)
@@ -453,6 +405,7 @@ public enum DVIngestExporter {
       }
       try promote(name, in: directory, expectedBytes: bytes, expectedSHA256: sha,
         cancellable: name != "verification.json")
+      if name == "verification.json" { promotedMarker = true }
     }
 
     try publishVerifiedOutputs(hasNativeDV: result.captureFile != nil,
@@ -464,13 +417,15 @@ public enum DVIngestExporter {
           try publishOrVerify(name, bytes: result.frameManifestBytes,
             sha: result.frameManifestSHA256)
         case "verification.json":
+          try rawFile.requireUnchanged()
+          try journalFile.requireUnchanged()
           try publishOrVerify(name, bytes: UInt64(verificationBytes.count),
             sha: hex(SHA256.hash(data: verificationBytes)))
         default:
           throw DVIngestError.invalidEvidence("unexpected resumed publication name")
         }
       }, syncDirectory: { try synchronizeDirectory(directory) },
-      withdrawMarker: { withdrawCompletionMarker(in: directory) })
+      withdrawMarker: { if promotedMarker { withdrawCompletionMarker(in: directory) } })
     return result
   }
 
@@ -526,6 +481,78 @@ public enum DVIngestExporter {
     let sourceMetadata: DVFrameCaptureMetadata
   }
 
+  private struct LedgerEntry: Decodable {
+    let frameOrdinal, fileByteOffset, byteCount: UInt64
+    let firstRecordSequence, lastRecordSequence: UInt64
+    let rawIntervalStartByteOffset, rawIntervalEndByteOffsetExclusive: UInt64
+    let receiveEpoch: UInt64
+    let SHA256, routeWireBase64, provenanceInterval, metadataCoordinates: String
+    let schemaVersion: Int
+    let sourceMetadata: DVFrameCaptureMetadata
+  }
+
+  // Keep the checked file open so replacement cannot reuse its inode while
+  // another payload is being verified or promoted.
+  private final class FlightInput {
+    let handle: FileHandle
+    let url: URL
+    let initial: stat
+
+    init(_ url: URL) throws {
+      self.url = url
+      handle = try regularReader(url)
+      var info = stat()
+      guard fstat(handle.fileDescriptor, &info) == 0 else {
+        throw DVIngestError.fileOperation("inspect flight evidence", errno)
+      }
+      initial = info
+    }
+
+    func requireUnchanged() throws {
+      var held = stat(), named = stat()
+      guard fstat(handle.fileDescriptor, &held) == 0, lstat(url.path, &named) == 0,
+        named.st_dev == initial.st_dev, named.st_ino == initial.st_ino,
+        held.st_size == initial.st_size,
+        held.st_mtimespec.tv_sec == initial.st_mtimespec.tv_sec,
+        held.st_mtimespec.tv_nsec == initial.st_mtimespec.tv_nsec,
+        held.st_ctimespec.tv_sec == initial.st_ctimespec.tv_sec,
+        held.st_ctimespec.tv_nsec == initial.st_ctimespec.tv_nsec else {
+        throw DVIngestError.invalidEvidence("flight evidence changed before publication")
+      }
+    }
+  }
+
+  private final class LedgerReader {
+    private let handle: FileHandle
+    private var buffer = Data()
+    init(_ url: URL) throws { handle = try regularReader(url) }
+    deinit { try? handle.close() }
+
+    func next() throws -> LedgerEntry? {
+      var line = Data()
+      while true {
+        try Task.checkCancellation()
+        if let newline = buffer.firstIndex(of: 10) {
+          guard line.count + buffer.distance(from: buffer.startIndex, to: newline) <= 16 * 1024 * 1024 else {
+            throw DVIngestError.invalidEvidence("oversized frame manifest entry")
+          }
+          line.append(buffer[..<newline])
+          buffer.removeSubrange(...newline)
+          return try JSONDecoder().decode(LedgerEntry.self, from: line)
+        }
+        line.append(buffer)
+        guard line.count <= 16 * 1024 * 1024 else {
+          throw DVIngestError.invalidEvidence("oversized frame manifest entry")
+        }
+        buffer = try handle.read(upToCount: 65_536) ?? Data()
+        if buffer.isEmpty {
+          guard line.isEmpty else { throw DVIngestError.invalidEvidence("truncated frame manifest") }
+          return nil
+        }
+      }
+    }
+  }
+
   private struct Event: Decodable {
     let schemaVersion: Int
     let event: String
@@ -571,11 +598,137 @@ public enum DVIngestExporter {
     }
   }
 
+  private typealias Journal = (closed: Event, status: Terminal, sha: String, finalStatusBound: Bool, legacyPrefix: Event?)
+
+  /// The first export and interrupted publication derive the same facts from the raw flight.
+  private static func scanFlight(
+    _ source: FileHandle, journal: Journal, progress: (@Sendable (DVIngestProgress) -> Void)? = nil,
+    didReadMagic: () throws -> Void = {},
+    visitFrame: (Data, FrameEntry) throws -> Void
+  ) throws -> (records: UInt64, recordBytes: UInt64, frames: UInt64, dvBytes: UInt64,
+    rawSHA: String, nativeSHA: String?, assembler: DVDIFPacketAssembler, gaps: UInt64) {
+    let terminal = journal.status
+    let reader = RecordReader(source)
+    guard try reader.readExactly(8) == Data("RDRXLOG1".utf8) else {
+      throw DVIngestError.invalidEvidence("raw file magic mismatch")
+    }
+    try didReadMagic()
+    var assembler = DVDIFPacketAssembler()
+    var formats = ReceiveMediaFormatEvidence()
+    var records: UInt64 = 0, recordBytes: UInt64 = 0, frameCount: UInt64 = 0, dvBytes: UInt64 = 0
+    var lastObserved: UInt64 = 0, lastLoss: UInt64 = 0
+    var transportGapEvents: UInt64 = 0
+    var intervalStart: UInt64 = 1, intervalOffset: UInt64 = 8
+    var rawHash = SHA256(), dvHash = SHA256()
+    let estimatedWork = journal.closed.recordBytes.multipliedReportingOverflow(by: 3)
+    let estimatedOverall = estimatedWork.overflow ? UInt64.max : estimatedWork.partialValue
+    var lastReconstructionProgress: UInt64 = 0
+    progress?(DVIngestProgress(phase: .reconstructingNativeDV, completedBytes: 0,
+      totalBytes: journal.closed.recordBytes, overallCompletedBytes: 0,
+      overallTotalBytes: estimatedOverall))
+    var legacyPrefixVerified = journal.legacyPrefix == nil
+    if let prefix = journal.legacyPrefix, prefix.recordBytes == 0 {
+      guard prefix.recordSHA256 == hex(SHA256.hash(data: Data())) else {
+        throw DVIngestError.invalidEvidence("legacy stop event empty-prefix hash mismatch")
+      }
+      legacyPrefixVerified = true
+    }
+    // Drain read, assembly and metadata temporaries per record; retain only streaming state.
+    while true {
+      try Task.checkCancellation()
+      let processed = try autoreleasepool { () throws -> Bool in
+        guard let header = try reader.readExactly(64) else { return false }
+        let sequence = integer(header, 0, UInt64.self)
+        let epoch = integer(header, 8, UInt64.self)
+        let payloadCount = integer(header, 36, UInt32.self)
+        let observed = integer(header, 40, UInt64.self)
+        let loss = integer(header, 48, UInt64.self)
+        guard records < UInt64.max, sequence == records + 1, epoch == terminal.epoch,
+          payloadCount <= 4096, integer(header, 56, UInt32.self) == 1,
+          integer(header, 60, UInt32.self) == 0,
+          observed > lastObserved, loss >= lastLoss,
+          observed >= sequence, observed - sequence == loss,
+          sequence <= terminal.write, loss <= terminal.drops
+        else { throw DVIngestError.invalidEvidence("record sequence, epoch, loss or header guard failed") }
+        let payload = payloadCount == 0 ? Data() : try reader.readExactly(Int(payloadCount))
+        guard let payload else { throw DVIngestError.invalidEvidence("missing record payload") }
+        rawHash.update(data: header)
+        rawHash.update(data: payload)
+        let recordOffset = 8 + recordBytes
+        recordBytes += UInt64(64 + payload.count)
+        if let prefix = journal.legacyPrefix, !legacyPrefixVerified,
+          recordBytes >= prefix.recordBytes {
+          guard recordBytes == prefix.recordBytes,
+            hex(rawHash.finalize()) == prefix.recordSHA256 else {
+            throw DVIngestError.invalidEvidence("legacy stop event prefix boundary or hash mismatch")
+          }
+          legacyPrefixVerified = true
+        }
+        records = sequence
+        if recordBytes - lastReconstructionProgress >= 1_048_576 {
+          lastReconstructionProgress = recordBytes
+          progress?(DVIngestProgress(phase: .reconstructingNativeDV,
+            completedBytes: min(recordBytes, journal.closed.recordBytes),
+            totalBytes: journal.closed.recordBytes,
+            overallCompletedBytes: min(recordBytes, estimatedOverall),
+            overallTotalBytes: estimatedOverall))
+        }
+        if loss != lastLoss { assembler.markTransportGap(); transportGapEvents += 1 }
+        lastObserved = observed
+        lastLoss = loss
+        let transferStatus = integer(header, 32, UInt16.self)
+        formats.observe(payload, transferStatus: transferStatus, sourceNode: terminal.node)
+        if formats.hdvClaimedPayloadRecords > 0 {
+          throw DVIngestError.invalidEvidence("HDV media present in DV export; raw flight retained")
+        }
+        let frames = assembler.consumePreservedPacket(payload,
+          transferStatus: transferStatus, expectedSourceNode: terminal.node)
+        for frame in frames {
+          guard frame.count == 120_000 || frame.count == 144_000 else {
+            throw DVIngestError.invalidEvidence("assembler returned a non-DV25 frame")
+          }
+          let metadata = DVCaptureMetadataEpochAnalyzer.analyze(data: frame)
+          guard metadata.completeFrameCount == 1, let observation = metadata.frames.first else {
+            throw DVIngestError.invalidEvidence("complete frame failed independent DIF structure analysis")
+          }
+          // Per-frame analysis bounds metadata memory regardless of capture length.
+          // Pack offsets are relative to this frame, explicitly recorded below.
+          let entry = FrameEntry(frameOrdinal: frameCount, fileByteOffset: dvBytes,
+            byteCount: UInt64(frame.count), SHA256: metadata.sourceSHA256,
+            firstRecordSequence: intervalStart, lastRecordSequence: sequence,
+            rawIntervalStartByteOffset: intervalOffset,
+            rawIntervalEndByteOffsetExclusive: 8 + recordBytes,
+            receiveEpoch: terminal.epoch, routeWireBase64: terminal.route.base64EncodedString(),
+            sourceMetadata: observation)
+          try visitFrame(frame, entry)
+          dvHash.update(data: frame)
+          frameCount += 1
+          dvBytes += UInt64(frame.count)
+          // A packet may contain the end of this frame and the next frame's start.
+          intervalStart = sequence
+          intervalOffset = recordOffset
+        }
+        return true
+      }
+      if !processed { break }
+    }
+    if terminal.drops > lastLoss { assembler.markTransportGap(); transportGapEvents += 1 }
+    guard !formats.requiresHDVExport else {
+      throw DVIngestError.invalidEvidence("MPEG CIP envelopes require HDV verification; raw flight retained")
+    }
+    assembler.finish()
+    let sourceSHA = hex(rawHash.finalize())
+    guard legacyPrefixVerified, records == terminal.write, recordBytes == journal.closed.recordBytes,
+      sourceSHA == journal.closed.recordSHA256,
+      terminal.seen >= lastObserved, terminal.drops >= lastLoss
+    else { throw DVIngestError.invalidEvidence("terminal counters or journal raw integrity mismatch") }
+    return (records, recordBytes, frameCount, dvBytes, sourceSHA,
+      frameCount == 0 ? nil : hex(dvHash.finalize()), assembler, transportGapEvents)
+  }
+
   private static func readJournal(
-    _ url: URL, allowLegacyStoppedSnapshot: Bool, allowBusResetSegment: Bool
-  ) throws -> (closed: Event, status: Terminal, sha: String, finalStatusBound: Bool, legacyPrefix: Event?) {
-    let handle = try regularReader(url)
-    defer { try? handle.close() }
+    _ handle: FileHandle, allowLegacyStoppedSnapshot: Bool, allowBusResetSegment: Bool
+  ) throws -> Journal {
     var buffer = Data(), hash = SHA256()
     var closed: Event?, legacyEvent: Event?, intentRoute: Data?, finalEvent: Event?
     var duplicateLegacyStop = false

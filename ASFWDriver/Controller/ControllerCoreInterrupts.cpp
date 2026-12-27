@@ -78,7 +78,8 @@ void ControllerCore::HandleInterrupt(const InterruptSnapshot& snapshot) {
         }
         auto access = hw.TryBeginAccess();
         if (!access) return;
-        const uint32_t generation = access.Read(Register32::kSelfIDGeneration);
+        const uint32_t generation = (access.Read(Register32::kSelfIDCount) &
+                                     SelfIDCountBits::kGenerationMask) >> SelfIDCountBits::kGenerationShift;
         // A reset edge is a hard liveness boundary: no higher layer may retain
         // the old (generation,node) address while Self-ID and ROM discovery are
         // in flight. This matches the legacy IOFireWireFamily policy of
@@ -184,8 +185,11 @@ void ControllerCore::LogInterruptContext(const InterruptSnapshot& snapshot,
     ASFW_LOG_V3(Controller, "HandleInterrupt: events=0x%08x AsyncSubsystem=%p", events,
                 deps_.asyncController.get());
 
-    const std::string eventDecode = DiagnosticLogger::DecodeInterruptEvents(events);
-    ASFW_LOG_V3(Controller, "%{public}s", eventDecode.c_str());
+    // Decoding allocates a string. Only pay for it at the verbose log level.
+    if (ASFW_GET_VERBOSITY(Controller) >= 3) {
+        const std::string eventDecode = DiagnosticLogger::DecodeInterruptEvents(events);
+        ASFW_LOG(Controller, "%{public}s", eventDecode.c_str());
+    }
 }
 
 void ControllerCore::HandleFaultInterrupts(uint32_t events) {

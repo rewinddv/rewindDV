@@ -218,22 +218,24 @@ TEST(CompletionRefactorPlan, ARResponseRejectsDifferentNodeNumber) {
     EXPECT_EQ(live->state(), TransactionState::AwaitingAR);
 }
 
-TEST(CompletionRefactorPlan, BusyAckExtendsDeadlineNoCompletion) {
-    // The manager may deliver cancellation during teardown; keep its sink alive.
-    CallbackRecorder cb;
-    Harness h;
-    ASSERT_TRUE(h.initOk);
-    auto* txn = h.AllocateTxn(/*label=*/5, /*gen=*/5, /*node=*/0x5555,
-                              /*tcode=*/0x1, CompletionStrategy::CompleteOnAT, cb);
-    ASSERT_NE(txn, nullptr);
-    const uint64_t before = txn->deadlineUs();
-    txn->SetDeadline(before);  // ensure initialized
-
-    h.handler.OnATCompletion(MakeTx(/*label=*/5, /*ackCode=*/0x4));
-
-    Transaction* live = h.mgr.Find(TLabel{5});
-    ASSERT_NE(live, nullptr);
-    EXPECT_GT(live->deadlineUs(), before);
-    EXPECT_EQ(live->state(), TransactionState::ATCompleted);
-    EXPECT_EQ(cb.called, 0);
+TEST(CompletionRefactorPlan, FinalBusyEndsExactlyOneReadOrWrite) {
+    for (const auto event : {OHCIEventCode::kAckBusyX, OHCIEventCode::kAckBusyA, OHCIEventCode::kAckBusyB}) {
+        for (const auto strategy : {CompletionStrategy::CompleteOnAT, CompletionStrategy::CompleteOnAR}) {
+            CallbackRecorder cb;
+            Harness h;
+            ASSERT_TRUE(h.initOk);
+            auto* txn = h.AllocateTxn(5, 5, 0x5555, strategy == CompletionStrategy::CompleteOnAR ? 4 : 1, strategy, cb);
+            ASSERT_NE(txn, nullptr);
+            if (strategy == CompletionStrategy::CompleteOnAR) {
+                txn->TransitionTo(TransactionState::ATCompleted, "posted read");
+                txn->TransitionTo(TransactionState::AwaitingAR, "posted read");
+            }
+            auto completion = MakeTx(5, 0, static_cast<uint8_t>(event));
+            h.handler.OnATCompletion(completion);
+            h.handler.OnATCompletion(completion);
+            EXPECT_EQ(h.mgr.Find(TLabel{5}), nullptr);
+            EXPECT_EQ(cb.called, 1);
+            EXPECT_EQ(cb.lastKr, kIOReturnBusy);
+        }
+    }
 }

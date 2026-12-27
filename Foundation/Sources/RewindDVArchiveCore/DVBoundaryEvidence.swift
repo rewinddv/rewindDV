@@ -75,14 +75,14 @@ public struct DVBoundaryEvidence: Codable, Equatable, Sendable {
     ordinal: UInt64,
     sourceByteOffset: UInt64
   ) throws -> Self {
-    // Data.SubSequence is Data and may carry nonzero indices. Materialize a
-    // fresh zero-based value before calling parsers that use integer offsets.
-    var normalizedFrame = Data()
-    normalizedFrame.reserveCapacity(frame.count)
-    normalizedFrame.append(contentsOf: frame)
+    // The inventory normalizes slices with nonzero start indices.
+    try inspectValidated(inventory: DVMetadataInventory.inspect(
+      frame: frame, ordinal: ordinal, byteOffset: sourceByteOffset))
+  }
 
-    let inventory = try DVMetadataInventory.inspect(
-      frame: normalizedFrame, ordinal: ordinal, byteOffset: sourceByteOffset)
+  /// Only for an inventory just inspected from the original frame bytes.
+  /// Persisted metadata must be verified against those bytes independently.
+  static func inspectValidated(inventory: DVMetadataInventory) throws -> Self {
     var sourceValues: [[UInt8]: [UInt64]] = [:]
     var sourceControlValues: [[UInt8]: [UInt64]] = [:]
 
@@ -92,6 +92,7 @@ public struct DVBoundaryEvidence: Codable, Equatable, Sendable {
         throw DVIngestError.invalidEvidence("boundary evidence requires complete VAUX blocks")
       }
       for slot in stride(from: 3, through: 73, by: 5) {
+        guard extent.bytes[slot] == 0x60 || extent.bytes[slot] == 0x61 else { continue }
         let raw = Array(extent.bytes[slot..<(slot + 5)])
         let observationOffset = extent.sourceByteOffset + UInt64(slot)
         switch raw[0] {

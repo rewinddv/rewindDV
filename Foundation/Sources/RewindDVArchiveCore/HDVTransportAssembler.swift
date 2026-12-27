@@ -53,6 +53,21 @@ public struct HDVTransportDiagnostic: Codable, Equatable, Sendable {
   }
 }
 
+/// Packet manifests use lowercase hexadecimal, including leading zeroes.
+enum HDVHex {
+  private static let digits = Array("0123456789abcdef".utf8)
+
+  static func encode(_ bytes: some Sequence<UInt8>) -> String {
+    var text: [UInt8] = []
+    text.reserveCapacity(bytes.underestimatedCount * 2)
+    for byte in bytes {
+      text.append(digits[Int(byte >> 4)])
+      text.append(digits[Int(byte & 15)])
+    }
+    return String(decoding: text, as: UTF8.self)
+  }
+}
+
 public struct HDVTransportStreamUnit: Codable, Equatable, Sendable {
   public let ordinal: UInt64
   /// Exact four bytes carried before the 188-byte transport packet.
@@ -68,7 +83,7 @@ public struct HDVTransportStreamUnit: Codable, Equatable, Sendable {
   public let continuityCounter: UInt8
 
   public var SHA256: String {
-    CryptoKit.SHA256.hash(data: transportPacket).map { String(format: "%02x", $0) }.joined()
+    HDVHex.encode(CryptoKit.SHA256.hash(data: transportPacket))
   }
 }
 

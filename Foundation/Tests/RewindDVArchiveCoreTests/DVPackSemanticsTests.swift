@@ -332,6 +332,14 @@ private func fields(_ report: DVPackSemanticReport, pack: String, id: String) ->
   #expect(second.frameByteOffset == 120000 && second.frameByteCount == 144000)
   #expect(throws: (any Error).self) { try DVMetadataFrameReader.read(url: url, ordinal: .max) }
   #expect(try Data(contentsOf: url) == original)
+  // A valid inventory may have unique DIF blocks outside canonical order.
+  var reordered = original
+  reordered.replaceSubrange(80..<160, with: original[160..<240])
+  reordered.replaceSubrange(160..<240, with: original[80..<160])
+  try reordered.write(to: url)
+  #expect(try DVMetadataFrameReader.read(url: url, ordinal: 0).frameByteCount == 120000)
+  #expect(try DVMetadataFrameReader.read(url: url, ordinal: 1) == second)
+  #expect(try Data(contentsOf: url) == reordered)
   // Malformed earlier frames may not be skipped when assigning a later ordinal.
   var malformed = original
   malformed[80] = 0

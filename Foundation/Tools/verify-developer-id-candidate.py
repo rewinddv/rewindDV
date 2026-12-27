@@ -79,7 +79,6 @@ def main():
     if out == repo or repo in out.parents:
         parser.error("Verification output must be outside the checkout")
     out.mkdir(parents=True, exist_ok=False)
-    os.environ["DEVELOPER_DIR"] = "/Applications/Xcode.app/Contents/Developer"
     commands = []
 
     def run(label, command):

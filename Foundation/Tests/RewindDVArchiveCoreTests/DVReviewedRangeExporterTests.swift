@@ -176,7 +176,12 @@ func reviewedRangeInspectionValidatesUniformNativeDV(pal: Bool) throws {
     let source = root.appendingPathComponent("source.dv")
     try reviewedFrame(pal: false, marker: 1).write(to: source)
     let snapshot = try DVReviewedRangeExporter.inspect(source: source)
-    try reviewedFrame(pal: false, marker: 2).write(to: source)
+    let originalInode = try FileManager.default.attributesOfItem(atPath: source.path)[.systemFileNumber] as? NSNumber
+    let writer = try FileHandle(forWritingTo: source)
+    try writer.write(contentsOf: reviewedFrame(pal: false, marker: 2))
+    try writer.close()
+    let editedInode = try FileManager.default.attributesOfItem(atPath: source.path)[.systemFileNumber] as? NSNumber
+    #expect(originalInode != nil && editedInode == originalInode)
     let destination = root.appendingPathComponent("changed", isDirectory: true)
 
     #expect(throws: (any Error).self) {

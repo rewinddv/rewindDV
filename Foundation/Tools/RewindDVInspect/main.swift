@@ -132,13 +132,13 @@ do {
     try FileHandle.standardOutput.write(contentsOf: encoder.encode(verification) + Data([10]))
     exit(0)
   }
-  let manifest = try DVCaptureMetadataEpochAnalyzer.analyze(url: url)
+  let manifest = try DVCaptureMetadataEpochAnalyzer.analyzeSummary(url: url)
   let summary = MetadataSummary(
     sourcePath: url.path, sourceBytes: manifest.sourceByteCount,
     sourceSHA256: manifest.sourceSHA256, completeFrames: manifest.completeFrameCount,
     audioEpochs: manifest.audioSampleRateEpochs,
     unclassifiedExtents: manifest.unclassifiedExtents.count,
-    derivedAudioTrackPolicy: manifest.derivedAudioTrackPolicy)
+    derivedAudioTrackPolicy: DVCaptureMetadataEpochSummary.derivedAudioTrackPolicy)
   try FileHandle.standardOutput.write(contentsOf: encoder.encode(summary) + Data([0x0a]))
 } catch {
   try? FileHandle.standardError.write(contentsOf: Data((error.localizedDescription + "\n").utf8))

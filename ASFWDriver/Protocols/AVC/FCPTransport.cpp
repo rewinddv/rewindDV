@@ -547,6 +547,7 @@ void FCPTransport::OnFCPResponse(uint16_t srcNodeID,
         return;
     }
 
+    pending_->receivedMatchingResponse = true;
     if (!responseReady) {
         // Preserve the received fact without advancing the command when its
         // required write response could not be submitted. Foundation observers
@@ -657,6 +658,12 @@ void FCPTransport::OnAsyncWriteComplete(FCPWriteAttempt writeAttempt,
                      "FCPTransport: Async write failed: %{public}s",
                      ASFW::Async::ToString(status));
 
+        // A matching reply can arrive before this callback, including a reply
+        // whose required response has not yet been submitted. Preserve the
+        // fence in that case because a retransmission can still arrive.
+        if (status == Async::AsyncStatus::kBusyRetryExhausted && !pending_->receivedMatchingResponse) {
+            pending_->activeWriteAttempt.reset();
+        }
         IOLockUnlock(lock_);
 
         CompleteCommand(FCPStatus::kTransportError, {}, transactionID);

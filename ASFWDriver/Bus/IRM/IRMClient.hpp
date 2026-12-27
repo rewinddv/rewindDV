@@ -140,7 +140,7 @@ private:
         uint32_t addressLo,
         uint32_t expected,
         uint32_t desired,
-        std::function<void(AllocationStatus status, uint32_t oldValue)> callback,
+        std::function<void(AllocationStatus status, uint32_t oldValue, Async::CompareSwapDisposition disposition)> callback,
         Generation expectedGeneration);
 
     void ReadIRMWindow(ResourceSnapshotCallback callback);

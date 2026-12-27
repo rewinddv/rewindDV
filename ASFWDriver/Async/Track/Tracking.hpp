@@ -211,6 +211,8 @@ public:
                 AsyncStatus status = AsyncStatus::kHardwareError;
                 if (kr == kIOReturnSuccess) {
                     status = AsyncStatus::kSuccess;
+                } else if (kr == kIOReturnBusy) {
+                    status = AsyncStatus::kBusyRetryExhausted;
                 } else if (kr == kIOReturnTimeout) {
                     status = AsyncStatus::kTimeout;
                 } else if (kr == kIOReturnAborted) {

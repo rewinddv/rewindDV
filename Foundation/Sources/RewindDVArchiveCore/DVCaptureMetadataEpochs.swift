@@ -203,8 +203,7 @@ public struct DVCaptureMetadataEpochManifest: Codable, Equatable, Sendable {
     self.frames = frames
     self.audioSampleRateEpochs = audioSampleRateEpochs
     self.unclassifiedExtents = unclassifiedExtents
-    derivedAudioTrackPolicy =
-      "one_track_per_contiguous_known_rate_epoch; unknown_epochs_must_not_inherit_a_rate"
+    derivedAudioTrackPolicy = DVCaptureMetadataEpochSummary.derivedAudioTrackPolicy
     timecodeAuthority = "raw_observation_only; never_controls_intake_or_epoch_boundaries"
   }
 }
@@ -224,6 +223,7 @@ public enum DVCaptureMetadataEpochError: Error, Equatable, LocalizedError, Senda
 /// available through the full manifest API and the unchanged source bytes.
 /// Storage scales with actual epoch/invalid-extent transitions, not every pack.
 public struct DVCaptureMetadataEpochSummary: Equatable, Sendable {
+  public static let derivedAudioTrackPolicy = "one_track_per_contiguous_known_rate_epoch; unknown_epochs_must_not_inherit_a_rate"
   public let sourceByteCount: UInt64
   public let sourceSHA256: String
   public let completeFrameCount: UInt64
@@ -320,6 +320,17 @@ public enum DVCaptureMetadataEpochAnalyzer {
     }.joined()
     return builder.finish(
       sourceByteCount: UInt64(data.count), sourceSHA256: digest)
+  }
+
+  // Schema-1 ingest ledgers carry no classifier version. Earlier ledgers
+  // interpreted retained AAUX irrespective of TF1. Use this path only to
+  // verify an existing historical interpretation.
+  static func versionOneAudioRate(of frame: Data) -> DVAudioSampleRateClassification {
+    var accumulator = FrameAccumulator(fileByteOffset: 0)
+    for start in stride(from: 0, to: frame.count, by: difBlockBytes) {
+      accumulator.consume(Data(frame[start..<(start + difBlockBytes)]), at: UInt64(start))
+    }
+    return accumulator.classifyAudioRate(requiringTransmission: false)
   }
 
   public static func canonicalJSONData(
@@ -430,7 +441,7 @@ public enum DVCaptureMetadataEpochAnalyzer {
       seenIdentities.removeAll()
     }
 
-    private func classifyAudioRate() -> DVAudioSampleRateClassification {
+    fileprivate func classifyAudioRate(requiringTransmission: Bool = true) -> DVAudioSampleRateClassification {
       guard !aauxSourcePacks.isEmpty else { return .absent }
       var observedRates = Set<Int>()
       var malformed = false
@@ -438,7 +449,7 @@ public enum DVCaptureMetadataEpochAnalyzer {
         let raw = observation.rawBytes
         let identity = applicationIdentityBySequence[observation.difSequence]
         guard identity == [0, 0, 0, 0],
-          audioTransmittedBySequence[observation.difSequence] == true,
+          !requiringTransmission || audioTransmittedBySequence[observation.difSequence] == true,
           raw.count == 5 else {
           malformed = true
           continue

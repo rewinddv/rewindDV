@@ -9,7 +9,7 @@ its testing notice before sending commands.
 Build the client with the selected Xcode toolchain:
 
 ```sh
-DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer xcrun swift build \
+xcrun swift build \
   --package-path Foundation --product rewinddv
 ```
 

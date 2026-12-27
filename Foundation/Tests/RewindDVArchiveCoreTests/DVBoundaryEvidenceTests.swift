@@ -74,6 +74,10 @@ func boundaryEvidenceRetainsBoundedFrameFacts(pal: Bool) throws {
   let base: UInt64 = 900_000
   let value = try DVBoundaryEvidence.inspect(
     frame: frame, ordinal: 42, sourceByteOffset: base)
+  let slice = (Data([1, 2, 3]) + frame).dropFirst(3)
+  let inventory = try DVMetadataInventory.inspect(frame: slice, ordinal: 42, byteOffset: base)
+  #expect(try DVBoundaryEvidence.inspectValidated(inventory: inventory) == value)
+  #expect(inventory.frameSHA256 == sha256(frame))
 
   #expect(value.frameOrdinal == 42)
   #expect(value.frameSourceByteOffset == base)

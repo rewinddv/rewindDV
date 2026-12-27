@@ -22,7 +22,7 @@ class SourceMappingTests(unittest.TestCase):
             settings = dict(item.split('=', 1) for item in module.mapped_compiler_flags(root, output))
             swift = root / 'Location.swift'; swift.write_text('print(#fileID)\n')
             c = root / 'location.c'; c.write_text('#include <stdio.h>\nint main(void) { puts(__FILE__); return 0; }\n')
-            env = dict(os.environ, DEVELOPER_DIR='/Applications/Xcode.app/Contents/Developer')
+            env = os.environ.copy()
             for compiler, source, setting, expected in [
                 ('swiftc', swift, 'OTHER_SWIFT_FLAGS', 'swiftc/Location.swift'),
                 ('clang', c, 'OTHER_CFLAGS', '/rewindDV/source/location.c')]:

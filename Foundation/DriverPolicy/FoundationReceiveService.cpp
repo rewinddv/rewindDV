@@ -592,8 +592,11 @@ struct Service::Session {
                         } else if (ownership == ASFW::IRM::ResourceOwnership::Uncertain) {
                             self->sink.SetState(State::Quarantined, ToIOReturn(allocationStatus));
                             cleanup = false;
-                        } else if (self->sink.GetState() == State::Preparing)
+                        } else if (self->sink.GetState() == State::Preparing) {
                             self->FailLocked(ToIOReturn(allocationStatus));
+                        } else if (self->sink.GetState() == State::CleanupPending) {
+                            cleanup = true;
+                        }
                     }
                     if (connect) self->ConnectManaged(self);
                     if (cleanup) self->BeginCleanup(self);

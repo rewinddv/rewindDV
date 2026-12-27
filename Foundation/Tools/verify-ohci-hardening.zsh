@@ -7,7 +7,6 @@ gtest=${1:A}
 audit_output=${2:A}
 [[ $(git -C "$gtest" rev-parse HEAD) == 6910c9d9165801d8827d628cb72eb7ea9dd538c5 ]]
 mkdir -p "$audit_output"
-export DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer
 export CLANG_MODULE_CACHE_PATH="$audit_output/ModuleCache.noindex"
 flags=(-std=c++23 -DASFW_HOST_TEST -g -fsanitize=address,undefined -fno-sanitize-recover=all -fno-omit-frame-pointer
   -Wno-character-conversion -Wno-deprecated-copy

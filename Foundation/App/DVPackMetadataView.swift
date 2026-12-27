@@ -62,10 +62,10 @@ struct DVPackMetadataView: View {
             .textFieldStyle(.roundedBorder).frame(width: 155)
             .disabled(model.busy || interactionLocked)
           Button("Read frame") {
-            if let source = model.source, let ordinal = UInt64(frameNumber) {
+            if let source = archiveModel.metadataSource ?? model.source, let ordinal = UInt64(frameNumber) {
               model.read(source: source, ordinal: ordinal)
             }
-          }.disabled(model.busy || interactionLocked || model.source == nil || UInt64(frameNumber) == nil)
+          }.disabled(model.busy || interactionLocked || (archiveModel.metadataSource ?? model.source) == nil || UInt64(frameNumber) == nil)
           if model.busy {
             ProgressView().controlSize(.small)
             Button("Cancel") { model.cancel() }
@@ -116,11 +116,11 @@ struct DVPackMetadataView: View {
 
   /// One visual grammar for every metadata name/value pair. Styling is kept
   /// here, not in the decoded strings or the preserved evidence.
-  private func metadataRow(_ name: String, value: String, valueColor: Color = .white) -> some View {
+  private func metadataRow(_ name: String, value: String, valueColor: Color = .primary) -> some View {
     HStack(alignment: .firstTextBaseline, spacing: 12) {
       Text(name.uppercased())
         .fontWeight(.bold)
-        .foregroundStyle(.yellow)
+        .foregroundStyle(.primary)
         .fixedSize(horizontal: false, vertical: true)
       Text(value)
         .fontWeight(.regular)

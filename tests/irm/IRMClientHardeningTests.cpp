@@ -210,6 +210,49 @@ TEST_F(IRMClientHardening, ConfirmedCASContentionExhaustionIsDistinctFromTranspo
     EXPECT_EQ(bus.locks, 1u);
 }
 
+TEST_F(IRMClientHardening, DefiniteTargetBusyDoesNotConferChannelOwnership) {
+    bus.regs[channels] |= bit;
+    bus.lockResult = AsyncStatus::kBusyRetryExhausted;
+    client.AllocateResourcesDetailedForGeneration(
+        3, 400, IRM::Generation{7}, detailed(), IRM::RetryPolicy::None());
+    EXPECT_EQ(result, AllocationStatus::Failed);
+    EXPECT_EQ(ownership, ResourceOwnership::None);
+    EXPECT_EQ(bus.locks, 1u);
+    EXPECT_NE(bus.regs[channels] & bit, 0u);
+}
+
+TEST_F(IRMClientHardening, BandwidthBusyReleasesOnlyThePreviouslyAcquiredChannel) {
+    bus.regs[channels] |= bit;
+    bus.regs[bw] = 4915;
+    bus.lockResults = {AsyncStatus::kSuccess, AsyncStatus::kBusyRetryExhausted, AsyncStatus::kSuccess};
+    client.AllocateResourcesDetailedForGeneration(
+        3, 400, IRM::Generation{7}, detailed(), IRM::RetryPolicy::None());
+    EXPECT_EQ(result, AllocationStatus::Failed);
+    EXPECT_EQ(ownership, ResourceOwnership::None);
+    EXPECT_EQ(bus.regs[bw], 4915u);
+    EXPECT_NE(bus.regs[channels] & bit, 0u);
+    EXPECT_EQ(bus.locks, 3u);
+}
+
+TEST_F(IRMClientHardening, RefusedChannelLockIsNotAnUncertainMutation) {
+    bus.regs[channels] |= bit;
+    bus.rejectLock = true;
+    client.AllocateResourcesDetailedForGeneration(
+        3, 400, IRM::Generation{7}, detailed(), IRM::RetryPolicy::None());
+    EXPECT_EQ(result, AllocationStatus::Failed);
+    EXPECT_EQ(ownership, ResourceOwnership::None);
+    EXPECT_NE(bus.regs[channels] & bit, 0u);
+}
+
+TEST_F(IRMClientHardening, FailedPreparatoryReadDidNotMutateTheChannel) {
+    bus.readResults[channels] = {AsyncStatus::kTimeout};
+    client.AllocateResourcesDetailedForGeneration(
+        3, 400, IRM::Generation{7}, detailed(), IRM::RetryPolicy::None());
+    EXPECT_EQ(result, AllocationStatus::Timeout);
+    EXPECT_EQ(ownership, ResourceOwnership::None);
+    EXPECT_EQ(bus.locks, 0u);
+}
+
 TEST_F(IRMClientHardening, LostCASResponseIsUncertainAndHasNoCompareResponseValue) {
     bus.regs[channels] |= bit;
     bus.lockResult = AsyncStatus::kTimeout;
