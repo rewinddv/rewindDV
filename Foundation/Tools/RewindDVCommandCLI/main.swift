@@ -86,6 +86,18 @@ private let allTools: [Tool] = [
   .init(name: "multi_pass.note", summary: "Record a note for one reviewed frame.", required: ["frame", "text"], optional: []),
   .init(name: "multi_pass.publish", summary: "Publish the comparison plan and optionally derived DV.", required: ["destination"], optional: ["exportDV"]),
   .init(name: "multi_pass.cancel", summary: "Cancel current multi-pass processing.", required: [], optional: []),
+  .init(name: "slow.profile", summary: "Read local historical device observations without sending commands.", required: ["guid"], optional: []),
+  .init(name: "slow.inquire", summary: "Check seven slow-forward modes only. Confirm stopped, no motion.", required: ["guid", "stopped"], optional: []),
+  .init(name: "slow.cancel", summary: "Cancel the indicated inquiry after the pending transaction.", required: ["id"], optional: []),
+  .init(name: "slow.characterize", summary: "Start one supervised normal to slow to normal DV capture and stop.", required: ["guid", "mode", "seconds", "context", "destination", "intent"], optional: []),
+  .init(name: "slow.stop", summary: "Stop only the identified supervised trial.", required: ["id"], optional: []),
+  .init(name: "slow.status", summary: "Get current slow trial and inquiry status.", required: [], optional: []),
+  .init(name: "speed.compare", summary: "Compare original normal and reread DV. No deck interaction.", required: ["reference", "received", "context"], optional: []),
+  .init(name: "speed.status", summary: "Get the review, optionally request a mapping or candidate ordinal.", required: [], optional: ["run", "candidate"]),
+  .init(name: "speed.summary", summary: "Read a redacted speed comparison summary.", required: [], optional: []),
+  .init(name: "speed.choose", summary: "Review one frame in the specified comparison.", required: ["id", "frame", "choice"], optional: []),
+  .init(name: "speed.export", summary: "Export evidence or a reviewed derivative to a new folder.", required: ["id", "destination", "kind"], optional: []),
+  .init(name: "speed.cancel", summary: "Cancel the specified offline speed operation.", required: ["id"], optional: []),
   .init(name: "driver.refresh", summary: "Refresh attached driver and deck readiness.", required: [], optional: []),
   .init(name: "driver.activate", summary: "Present driver activation confirmation in the app.", required: [], optional: []),
   .init(name: "deck.inspect", summary: "Request the current deck inspection using the GUI model.", required: [], optional: []),
@@ -101,10 +113,10 @@ private let tools: [Tool] = {
   #if REWINDDV_OFFLINE_DISTRIBUTION
   // Filter locally before any socket connection, even when another app owns it.
   let offlinePrefixes = ["playback.", "archive.", "surgery.", "map.",
-                         "recovery.", "forensic_prefix.", "multi_pass."]
+                         "recovery.", "forensic_prefix.", "multi_pass.", "speed."]
   return allTools.filter { tool in
     tool.name == "status" || tool.name == "app.navigate"
-      || offlinePrefixes.contains(where: { tool.name.hasPrefix($0) })
+      || tool.name == "slow.profile" || offlinePrefixes.contains(where: { tool.name.hasPrefix($0) })
   }
   #else
   return allTools

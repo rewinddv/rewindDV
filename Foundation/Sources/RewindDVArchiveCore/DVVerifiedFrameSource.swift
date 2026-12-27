@@ -44,6 +44,12 @@ public actor DVVerifiedFrameSource {
   }
   deinit { Darwin.close(fd) }
 
+  func requireIndependentPass() throws {
+    if DVSpeedAnalysis.isSpeedDerivative(url,fd:fd) {
+      throw DVIngestError.invalidEvidence("A speed derivative cannot be an independently captured pass")
+    }
+  }
+
   public func verifyUnchanged() throws {
     try Task.checkCancellation()
     try Self.check(fd, url: url, original: status)

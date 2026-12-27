@@ -143,13 +143,13 @@ bool IsCatalogDeckCommand(DeckCommand command) noexcept {
     return IsPermittedDeckCommand(command) ||
            command == DeckCommand::kFastForward ||
            command == DeckCommand::kShuttleForward ||
-           command == DeckCommand::kShuttleReverse;
+           command == DeckCommand::kShuttleReverse || IsSlowForward(command);
 }
 
 bool DeckCommandRequiresCapabilityProof(DeckCommand command) noexcept {
     return command == DeckCommand::kFastForward ||
            command == DeckCommand::kShuttleForward ||
-           command == DeckCommand::kShuttleReverse;
+           command == DeckCommand::kShuttleReverse || IsSlowForward(command);
 }
 
 bool CanAdmitDeckCommand(DeckCommand command, bool exactRouteProofAvailable) noexcept {
@@ -198,6 +198,15 @@ std::array<uint8_t, kDeckCommandLength> CommandFrame(DeckCommand command) noexce
         return kShuttleForward;
     case DeckCommand::kShuttleReverse:
         return kShuttleReverse;
+    case DeckCommand::kSlowestForward:
+    case DeckCommand::kSlowForward6:
+    case DeckCommand::kSlowForward5:
+    case DeckCommand::kSlowForward4:
+    case DeckCommand::kSlowForward3:
+    case DeckCommand::kSlowForward2:
+    case DeckCommand::kSlowForward1:
+        // TA 2004005, §4.15, Table 27. These are modes, never fractions.
+        return {0x00, 0x20, 0xC3, static_cast<uint8_t>(command)};
     }
     return {};
 }
@@ -211,6 +220,9 @@ bool IsExactPermittedFrame(std::span<const uint8_t> frame) noexcept {
 
 bool IsExactCatalogFrame(std::span<const uint8_t> frame) noexcept {
     return IsExactPermittedFrame(frame) ||
+           (frame.size() == kDeckCommandLength && frame[0] == 0 &&
+            frame[1] == 0x20 && frame[2] == 0xC3 &&
+            IsSlowForward(static_cast<DeckCommand>(frame[3]))) ||
            (frame.size() == kDeckCommandLength &&
             (std::equal(frame.begin(), frame.end(), kFastForward.begin()) ||
              std::equal(frame.begin(), frame.end(), kShuttleForward.begin()) ||
@@ -292,6 +304,23 @@ TransportCapabilityCatalogWire TransportCapabilityCatalog() noexcept {
     return result;
 }
 
+SlowCapabilityCatalogWire SlowCapabilityCatalog() noexcept {
+    SlowCapabilityCatalogWire result{};
+    result.flags = TransportCapabilityCatalog().flags;
+    for (size_t i = 0; i < result.entries.size(); ++i) {
+        const auto command = static_cast<DeckCommand>(
+            static_cast<uint32_t>(DeckCommand::kSlowestForward) + i);
+        auto& entry = result.entries[i];
+        entry.command = static_cast<uint32_t>(command);
+        entry.flags = kTransportEntryExactSpecificInquiry |
+                      kTransportEntryStateChangingControl |
+                      kTransportEntryPositiveSameRouteProofRequired;
+        entry.control = CommandFrame(command);
+        entry.inquiry = SpecificInquiryFor(entry.control);
+    }
+    return result;
+}
+
 bool IsValidTransportCapabilityProbeRequest(
     const TransportCapabilityProbeRequestWire& request) noexcept {
     return request.version == kWireVersion && request.size == sizeof(request) &&
@@ -338,6 +367,13 @@ bool ShouldInstallConditionalDeckAuthorization(
         kTransportCapabilityStageCompleted |
         kTransportCapabilityStageTerminalImplemented;
     const auto command = static_cast<DeckCommand>(result.command);
+    if (IsSlowForward(command) &&
+        (result.responseEventCount != 1 || result.routeBoundTimestampNs < result.admittedTimestampNs ||
+         result.asyncTransportAcceptedTimestampNs < result.routeBoundTimestampNs ||
+         result.responseEvents[0].timestampNs < result.routeBoundTimestampNs ||
+         result.responseEvents[0].timestampNs > result.completedTimestampNs)) {
+        return false;
+    }
     if (!DeckCommandRequiresCapabilityProof(command) || result.stageFlags != requiredStages ||
         result.responseEventOverflow != 0 || result.responseEventCount == 0 ||
         result.responseEventCount > kMaximumCapabilityResponseEvents ||

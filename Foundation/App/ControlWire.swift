@@ -149,6 +149,18 @@ enum DeckCommand: UInt32, CaseIterable, Identifiable, Sendable {
   case fastForward = 4
   case shuttleForward = 5
   case shuttleReverse = 6
+  case slowestForward = 0x31
+  case slowForward6 = 0x32
+  case slowForward5 = 0x33
+  case slowForward4 = 0x34
+  case slowForward3 = 0x35
+  case slowForward2 = 0x36
+  case slowForward1 = 0x37
+
+  // TA 2004005 §4.15. The order is defined, the physical rates are not.
+  static let slowForwardModes: [DeckCommand] = [.slowestForward, .slowForward6, .slowForward5, .slowForward4, .slowForward3, .slowForward2, .slowForward1]
+  var isSlow: Bool { Self.slowForwardModes.contains(self) }
+  var requiresProof: Bool { isSlow || self == .fastForward || self == .shuttleForward || self == .shuttleReverse }
   var id: UInt32 { rawValue }
   var title: String {
     switch self {
@@ -158,6 +170,8 @@ enum DeckCommand: UInt32, CaseIterable, Identifiable, Sendable {
     case .fastForward: "Fast-forward tape"
     case .shuttleForward: "Forward picture search"
     case .shuttleReverse: "Reverse picture search"
+    case .slowestForward: "Slowest forward"
+    case .slowForward6, .slowForward5, .slowForward4, .slowForward3, .slowForward2, .slowForward1: "Slow forward \(0x38 - rawValue)"
     }
   }
   var symbol: String {
@@ -168,6 +182,7 @@ enum DeckCommand: UInt32, CaseIterable, Identifiable, Sendable {
     case .fastForward: "forward.fill"
     case .shuttleForward: "forward.end.fill"
     case .shuttleReverse: "backward.end.fill"
+    case .slowestForward, .slowForward6, .slowForward5, .slowForward4, .slowForward3, .slowForward2, .slowForward1: "tortoise"
     }
   }
   var frame: [UInt8] {
@@ -178,6 +193,7 @@ enum DeckCommand: UInt32, CaseIterable, Identifiable, Sendable {
     case .fastForward: [0, 0x20, 0xc4, 0x75]
     case .shuttleForward: [0, 0x20, 0xc3, 0x3f]
     case .shuttleReverse: [0, 0x20, 0xc3, 0x4f]
+    case .slowestForward, .slowForward6, .slowForward5, .slowForward4, .slowForward3, .slowForward2, .slowForward1: [0, 0x20, 0xc3, UInt8(rawValue)]
     }
   }
   func encode(operationID: UInt64, attemptID: UInt64, route: FoundationRoute) throws -> Data {
@@ -251,7 +267,16 @@ struct ControlResult: Sendable {
       terminal.nodeID & 0x3f == nodeID & 0x3f,
       terminal.timestamp >= routeBoundTimestamp
     else { return false }
-    return terminal.bytes == [0x09] + Array(command.frame.dropFirst())
+    return (!command.isSlow || unambiguousHistory) && terminal.bytes == [0x09] + Array(command.frame.dropFirst())
+  }
+  var unambiguousHistory: Bool {
+    guard let terminal = responseEvents.last, responseEvents.count <= 2 else { return false }
+    if responseEvents.count == 1 { return true }
+    let first = responseEvents[0]
+    return first.classification == 2 && first.timestamp >= routeBoundTimestamp &&
+      first.timestamp <= terminal.timestamp && first.fcpAttemptID == fcpAttemptID &&
+      first.generation == generation && first.nodeID & 63 == nodeID & 63 &&
+      first.bytes == [15] + request.dropFirst()
   }
   init(data: Data) throws {
     let r = WireReader(data: data)
@@ -313,6 +338,80 @@ struct ControlResult: Sendable {
       requestID != 0, operationID != 0, attemptID != 0, guid != 0, driverInstanceID != 0
     else {
       throw ControlWireError.invalid("Unbound or contradictory control result")
+    }
+  }
+}
+
+/// Slow capture is the only user of this token. Revocation never cancels an
+/// outstanding FCP transaction. The owner joins it before requesting STOP.
+final class SlowIntent: @unchecked Sendable {
+  struct RevokedBeforeSubmission: Error {}
+  private let lock = NSLock()
+  private var revoked = false
+  let deadline: ContinuousClock.Instant
+  init(seconds: Int) { deadline = .now.advanced(by:.seconds(seconds)) }
+  func revoke() { lock.withLock { revoked = true } }
+  var permitted: Bool { lock.withLock { !revoked && .now < deadline } }
+}
+
+struct SlowTrial: Sendable {
+  let id = UUID()
+  let command: DeckCommand
+  let route: FoundationRoute
+  let seconds: Int
+  let context: String
+  init?(_ command: DeckCommand, route: FoundationRoute, seconds: Int, context: String) {
+    guard command.isSlow, (10...30).contains(seconds), ["dvSP","dvLP","dvcam"].contains(context) else { return nil }
+    self.command = command; self.route = route; self.seconds = seconds; self.context = context
+  }
+
+  struct Sequence: Sendable {
+    enum Action: Equatable { case wait, enterSlow, returnToPlay, completed, stop, unsafe }
+    enum Stage { case lead, slow, tail }
+    private(set) var stage = Stage.lead
+    private(set) var slowStart: (time: UInt64, frames: UInt64, mode: UInt8)?
+    private(set) var slowEnd: (time: UInt64, frames: UInt64)?
+    private var last: (time: UInt64, frames: UInt64)?
+    private var since: UInt64?
+    private var attempts = 0
+    mutating func observe(response:[UInt8]?, time:UInt64, frames:UInt64,
+      holdSeconds:Int, cancelled:Bool, receiving:Bool) -> Action {
+      guard !cancelled else { return .stop }
+      guard receiving, let bytes = response, bytes.count == 4,
+        last.map({ time > $0.time && frames >= $0.frames && time-$0.time < 3_000_000_000 }) ?? true
+        else { return .unsafe }
+      let advancing = last.map { frames > $0.frames } ?? false
+      last = (time,frames)
+      attempts += 1
+      if bytes == [12,32,196,96] { return .stop }
+      let stable = bytes[0] == 12 && bytes[1] == 32 && bytes[2] == 195
+      let normal = stable && bytes[3] == 117
+      let slow = stable && (49...55).contains(bytes[3])
+      if stage == .slow && normal { return .stop } // Never reassert after an automatic return.
+      if !stable || (stage == .slow ? !slow : !normal) {
+        if since == nil && attempts <= 2 && bytes[0] == 11 && bytes[1] == 32 && bytes[2] == 195 { return .wait }
+        return .unsafe
+      }
+      if since == nil { since = time }
+      let elapsed = time - (since ?? time)
+      if !advancing { return (attempts <= 3 && stage == .lead) || attempts == 1 ? .wait : .stop }
+      switch stage {
+      case .lead:
+        if elapsed < 1_500_000_000 { return .wait }
+        stage = .slow; since = nil; attempts = 0; return .enterSlow
+      case .slow:
+        if let start = slowStart {
+          guard start.mode == bytes[3] else { return .stop }
+          slowEnd = (time,frames)
+          if time-start.time >= UInt64(holdSeconds)*1_000_000_000 {
+            stage = .tail; since = nil; attempts = 0; return .returnToPlay
+          }
+        } else if elapsed >= 750_000_000 {
+          slowStart = (time,frames,bytes[3])
+        }
+        return .wait
+      case .tail: return elapsed >= 1_500_000_000 ? .completed : .wait
+      }
     }
   }
 }

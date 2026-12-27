@@ -461,7 +461,7 @@ public actor DVTapeEvidenceLedgerReader {
     }
   }
 
-  private static func scanLines(
+  static func scanLines(
     fd: Int32,
     maximumLineBytes: Int,
     _ body: (Data, Data) throws -> Void
@@ -469,30 +469,36 @@ public actor DVTapeEvidenceLedgerReader {
     var line = Data()
     line.reserveCapacity(16_384)
     var total: UInt64 = 0
+    var buffer = Data(count: 65_536)
     while true {
       try Task.checkCancellation()
-      var buffer = Data(count: 65_536)
       let amount: Int = try buffer.withUnsafeMutableBytes { bytes in
         let value = Darwin.read(fd, bytes.baseAddress!, bytes.count)
         if value < 0 { throw DVIngestError.fileOperation("read tape evidence ledger", errno) }
         return value
       }
       if amount == 0 { break }
-      buffer.removeSubrange(amount..<buffer.count)
       total = try add(total, UInt64(amount), "tape evidence ledger byte count")
-      for byte in buffer {
-        line.append(byte)
-        guard line.count <= maximumLineBytes else {
-          throw DVIngestError.invalidEvidence("tape evidence ledger line exceeds bounded size")
-        }
-        if byte == 10 {
-          guard line.count > 1 else {
-            throw DVIngestError.invalidEvidence("tape evidence ledger contains an empty record")
+      try buffer.withUnsafeBytes { bytes in
+        var start = bytes.bindMemory(to: UInt8.self).baseAddress!
+        let end = start + amount
+        while start < end {
+          let newline = memchr(start, 10, end - start)
+          let next = newline.map { UnsafePointer($0.assumingMemoryBound(to: UInt8.self)) + 1 } ?? end
+          // The record limit and both digests include the original LF.
+          let count = next - start
+          guard count <= maximumLineBytes - line.count else {
+            throw DVIngestError.invalidEvidence("tape evidence ledger line exceeds bounded size")
           }
-          var content = line
-          content.removeLast()
-          try body(content, line)
-          line.removeAll(keepingCapacity: true)
+          line.append(start, count: count)
+          start = next
+          if newline != nil {
+            guard line.count > 1 else {
+              throw DVIngestError.invalidEvidence("tape evidence ledger contains an empty record")
+            }
+            try body(line.dropLast(), line)
+            line.removeAll(keepingCapacity: true)
+          }
         }
       }
     }

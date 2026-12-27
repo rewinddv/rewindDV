@@ -91,6 +91,12 @@ public enum DVGentleRecovery {
     public var phase: Phase
     public var finishedAt: Date?
     public var result: Result?
+    public var slowOperand: UInt8? = nil
+    public func verifiedNormal(for id:String) -> Bool {
+      target == id && slowOperand == nil && phase == .completed &&
+        result?.outcome == "capture_bytes_verified_alignment_unproved" &&
+        result?.nativeDVSHA256 != nil && result?.verificationSHA256 != nil && (result?.completeFrames ?? 0) > 0
+    }
     public var chargedSeconds: Int {
       max(reservedSeconds, positioningSeconds + (result?.observedSeconds ?? 0))
     }
@@ -199,7 +205,7 @@ public actor DVGentleRecoveryJournal {
   deinit { Darwin.close(fd) }
   public func snapshot() throws -> DVGentleRecovery.Snapshot { try verify(); return .init(plan: plan, attempts: attempts) }
 
-  public func reserve(target: String, route: String, positioningSeconds: Int, confirmedTapeAndPosition: Bool,
+  public func reserve(target: String, route: String, positioningSeconds: Int, confirmedTapeAndPosition: Bool, slowOperand: UInt8? = nil,
     now: Date = Date()) throws -> DVGentleRecovery.Attempt {
     try verify()
     guard confirmedTapeAndPosition, !route.isEmpty, route.utf8.count <= 1024, now.timeIntervalSince1970.isFinite else {
@@ -208,9 +214,14 @@ public actor DVGentleRecoveryJournal {
     if let reason = DVGentleRecovery.Snapshot(plan: plan, attempts: attempts).refusal(target: target, positioningSeconds: positioningSeconds, now: now) {
       throw DVGentleRecovery.failure(reason)
     }
+    if let slowOperand {
+      guard (49...55).contains(slowOperand), attempts.contains(where: {
+        $0.verifiedNormal(for:target)
+      }) else { throw DVGentleRecovery.failure("A verified normal reread of this target is required first") }
+    }
     let attempt = DVGentleRecovery.Attempt(id: UUID(), target: target, route: route, positioningSeconds: positioningSeconds,
       reservedSeconds: positioningSeconds + plan.budget.passSeconds + plan.budget.stopAllowanceSeconds,
-      reservedAt: now, phase: .reserved, finishedAt: nil, result: nil)
+      reservedAt: now, phase: .reserved, finishedAt: nil, result: nil, slowOperand: slowOperand)
     try persist(attempts + [attempt]); issuedInThisSession.insert(attempt.id); ownedInThisSession.insert(attempt.id); return attempt
   }
   public func recordPlayIntent(_ id: UUID, route: String) throws {
@@ -273,13 +284,17 @@ public actor DVGentleRecoveryJournal {
     }) else { throw DVGentleRecovery.failure("invalid accounting values") }
     if new.count == old.count + 1, let added = new.last {
       guard Array(new.dropLast()) == old, added.phase == .reserved, added.result == nil, added.finishedAt == nil,
+        added.slowOperand.map({ operand in
+          (49...55).contains(operand) && plan.budget.passSeconds >= 19 &&
+            old.contains(where:{ $0.verifiedNormal(for:added.target) })
+        }) ?? true,
         !added.route.isEmpty, added.route.utf8.count <= 1024,
         added.reservedSeconds == added.positioningSeconds + plan.budget.passSeconds + plan.budget.stopAllowanceSeconds,
         DVGentleRecovery.Snapshot(plan: plan, attempts: old).refusal(target: added.target, positioningSeconds: added.positioningSeconds, now: added.reservedAt) == nil else {
         throw DVGentleRecovery.failure("invalid reservation transition")
       }
     } else if new.count == old.count, let a = old.last, let b = new.last {
-      guard Array(new.dropLast()) == Array(old.dropLast()), a.id == b.id, a.target == b.target, a.route == b.route,
+      guard Array(new.dropLast()) == Array(old.dropLast()), a.id == b.id, a.slowOperand == b.slowOperand, a.target == b.target, a.route == b.route,
         a.reservedAt == b.reservedAt, a.positioningSeconds == b.positioningSeconds, a.reservedSeconds == b.reservedSeconds else {
         throw DVGentleRecovery.failure("attempt identity mutated")
       }

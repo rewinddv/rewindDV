@@ -259,6 +259,13 @@
         "bundle_manifest_sha256": "8d6524f097750dd5a0cd89e1a348c0f081275a6a557f1d45d54cff39b2e8909e"
       },
       "meaning": "Published App215 with the retained signed Driver205. Its download and hardware qualification remain unchanged."
+    },
+    {
+      "product_version": "0.1.26",
+      "channel": "beta",
+      "app_build": 216,
+      "driver_build": 206,
+      "meaning": "Signed Beta 0.1.26 with VX2000 STOP handling. Retain the matched app and driver for rollback."
     }
   ]
 }

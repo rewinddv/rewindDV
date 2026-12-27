@@ -39,6 +39,8 @@ struct ControlAttemptReport {
   let scenario: Scenario, parent: URL
   var route: FoundationRoute
   var reconnectQueries = 0
+  var slowTest = false
+  var pendingSlow = false, pauseBeforeSlow = false, protective = false
   var routeAdvanced = false
   var commands: [DeckCommand] = []
   var phase: DeckCommand?
@@ -107,13 +109,21 @@ struct ControlAttemptReport {
       case .recoveryNoAdmission: preconditionFailure("Refused reservation cannot PLAY")
       }
     }
+    if slowTest, let phase, phase == .play || phase.isSlow {
+      live?.completeFrames = UInt64(commands.count * 500 + phaseQueries * 12)
+      response = [12,32,195,phase.isSlow ? UInt8(phase.rawValue) : 117]
+    }
+    if protective && phase?.isSlow == true { response = [12,32,196,49] }
     if phase == .stop, phaseQueries <= 2 || scenario == .recoveryStopFailure {
       if let live { precondition(live.active, "STOP accepted is not mechanical stop") }
       response = [0x0c,0x20,0xc3,0x75]
     }
     if response == [0x0c,0x20,0xc4,0x60] { stableStops += 1 } else { stableStops = 0 }
     var entries: [DeviceInspectionEntry] = tapeStateOnly
-      ? [.init(query: .tapeMediumInfo, disposition: "synthetic", facts: [], response: [0x0c,0x20,0xda,0x32,0x31])] : []
+      ? [.init(query: .tapeMediumInfo, disposition: "synthetic", facts: [], response: [0x0c,0x20,0xda,0x32,0x31],validatedObservation:true)] : []
+    if let response {
+      entries.append(.init(query:.tapeTransportState,disposition:"synthetic",facts:[],response:response,validatedObservation:true))
+    }
     if tapeStateOnly, scenario == .alreadyBOT {
       entries.append(.init(query: .tapeAbsoluteTrackNumber, disposition: "synthetic", facts: [],
         response: [0x0c,0x20,0x52,0x71,0,0,0,0xff]))
@@ -123,9 +133,16 @@ struct ControlAttemptReport {
       route: route, validatedTransportState: response)
   }
   func perform(_ command: DeckCommand, selectedDeck: DiscoveredDeck, explicitlyArmed: Bool,
-    expectedRoute: FoundationRoute? = nil) async throws -> ControlAttemptReport {
+    expectedRoute: FoundationRoute? = nil, slowIntent: SlowIntent? = nil) async throws -> ControlAttemptReport {
     precondition(!statusPending, "STOP must join pending STATUS; no concurrent FCP")
     precondition(expectedRoute == route && explicitlyArmed)
+    if command.isSlow && pauseBeforeSlow {
+      pendingSlow = true
+      try await Task.sleep(for:.milliseconds(200))
+      pendingSlow = false
+      if slowIntent?.permitted == false { throw SlowIntent.RevokedBeforeSubmission() }
+    }
+    if slowTest && command != .stop { precondition(slowIntent?.permitted == true && live?.active == true) }
     commands.append(command); phase = command; phaseQueries = 0; stableStops = 0
     return .init(disposition: scenario == .recoveryUncertainPlay && command == .play ? .uncertainLockedOut : .protocolAcceptedMotionUnverified,
       command: command, receiptURL: try receipt())
@@ -134,6 +151,9 @@ struct ControlAttemptReport {
 
 @MainActor final class RewindDVModel {
   let bridge: DriverBridge, selectedDeck: DiscoveredDeck?, selectedRoute: FoundationRoute?
+  func permitsSlow(_ trial:SlowTrial) -> Bool { trial.route == selectedRoute }
+  var sample: DVSpeedAnalysis.Observation?
+  func recordSlow(_ trial:SlowTrial, observation:DVSpeedAnalysis.Observation?, note:String) { sample = observation }
   var requiresSupervisedStop = false
   var isBusy = false
   var wholeTapeActive: Bool { owned }
@@ -190,6 +210,7 @@ struct ControlAttemptReport {
   }
   var awaitingTapeStop = false, receiverFailedWithoutTapeStopProof = false
   var detail = "Synthetic receive", ingestDetail = "Synthetic export"
+  var frameSampleUptime: UInt64 { DispatchTime.now().uptimeNanoseconds }
   var completeFrames: UInt64 = 0
   var flightURL: URL?, verification: DVIngestVerification?
   var hdvVerification: HDVIngestVerification?
@@ -250,13 +271,13 @@ struct ControlAttemptReport {
     if bridge?.scenario == .operatorMissingVerification { return }
     let finalFrames: UInt64 = bridge?.scenario == .operatorStop ? 1_899 : bridge?.scenario == .operatorOther ? 42 : 0
     verification = DVIngestVerification(schemaVersion: 1, completeDVFrames: finalFrames, dvBytes: finalFrames * 120_000,
-      rawRecordCount: 0, rawRecordBytes: 0, rawRecordSHA256: "synthetic", nativeDVSHA256: nil,
+      rawRecordCount: 0, rawRecordBytes: 0, rawRecordSHA256: "synthetic", nativeDVSHA256: bridge?.slowTest == true ? String(repeating:"a",count:64) : nil,
       journalSHA256: "synthetic", frameManifestSHA256: "synthetic", frameManifestBytes: 0,
       hostRingDrops: 0, oversizedPackets: 0, knownDroppedPackets: 0, CIPDiscontinuities: 0,
       rejectedPackets: 0, incompleteFrames: 0, finalAcknowledgementConfirmed: true,
       legacyStoppedSnapshotUsed: false, rawTransportGapEvents: 0, integritySHA256Verified: bridge?.scenario != .operatorFailedVerification,
       nativeDVRereadVerified: finalFrames > 0, hardwareContinuity: "SYNTHETIC", exactLostFrameCount: nil,
-      sourceMediaDamage: "SYNTHETIC", captureFile: nil, frameManifestFile: "none",
+      sourceMediaDamage: "SYNTHETIC", captureFile: bridge?.slowTest == true ? "synthetic-not-created.dv" : nil, frameManifestFile: "none",
       verificationFile: "synthetic-verification.json", finalStatusWireBase64: "")
     try! JSONEncoder().encode(verification!).write(to: flightURL!.appendingPathComponent("synthetic-verification.json"))
   }
@@ -412,7 +433,85 @@ struct ControlAttemptReport {
       print("OFFLINE_CONTROLLER_PASS", scenario, job.status)
     }
     try await recoveryScenarios()
+    try await simulatedSlow()
     print("NO DRIVER, HARDWARE, DV OUTPUT, NOTIFICATION DELIVERY OR TAPE COMMANDS WERE USED")
+  }
+
+  @MainActor static func simulatedSlow() async throws {
+    enum Test { case cancel, priorToSubmission, protective, targeted }
+    for test in [Test.cancel,.priorToSubmission,.protective,.targeted] {
+      let scenario = DriverBridge.Scenario.operatorStop
+      let parent = FileManager.default.temporaryDirectory.appendingPathComponent("RewindDV-offline-recovery-\(UUID())")
+      try FileManager.default.createDirectory(at: parent, withIntermediateDirectories: false)
+      var bytes = Data(repeating: 0, count: 48)
+      func put<T: FixedWidthInteger>(_ value: T, _ offset: Int) {
+        var little = value.littleEndian
+        withUnsafeBytes(of: &little) { bytes.replaceSubrange(offset..<(offset + $0.count), with: $0) }
+      }
+      put(UInt32(1),0); put(UInt32(48),4)
+      for offset in [8,16,24,32] { put(UInt64(1),offset) }
+      put(UInt32(1),40); put(UInt16(1),44)
+      let bridge = DriverBridge(scenario, route: try FoundationRoute(data: bytes), parent: parent)
+      let model = RewindDVModel(bridge), live = LiveMonitorModel()
+      bridge.slowTest = true
+      bridge.pauseBeforeSlow = test == .priorToSubmission
+      bridge.protective = test == .protective
+      var recovery: WholeTapeCaptureModel.RecoveryRequest?
+      if test == .targeted {
+        let source = DVReviewedRangeExporter.Snapshot(schemaVersion:1,sourceSHA256:String(repeating:"d",count:64),
+          frameCount:100,frameByteCount:120000,sourceByteCount:12000000,videoSystem:.ntsc525_60)
+        let target = DVGentleRecovery.Target(first:4,endExclusive:45,reason:"Synthetic")
+        let plan = try DVGentleRecovery.Plan(source:source,mapSHA256:String(repeating:"e",count:64),tapeLabel:"SYNTHETIC",
+          budget:.init(passSeconds:20,cooldownSeconds:10),targets:[target])
+        let journal = try DVGentleRecoveryJournal(directory:parent.appendingPathComponent("plan"),creating:plan,
+          expectedSource:source,expectedMapSHA256:plan.mapSHA256)
+        let when = Date().addingTimeInterval(-90)
+        let reserved = try await journal.reserve(target:target.id,route:"prior",positioningSeconds:1,
+          confirmedTapeAndPosition:true,now:when)
+        try await journal.recordPlayIntent(reserved.id,route:"prior")
+        try await journal.finish(reserved.id,result:.init(outcome:"capture_bytes_verified_alignment_unproved",
+          observedSeconds:15,verificationSHA256:String(repeating:"a",count:64),nativeDVSHA256:String(repeating:"b",count:64),
+          completeFrames:450,note:"synthetic"),physicalStopConfirmed:true,now:when.addingTimeInterval(15))
+        recovery = .init(journal:journal,target:target.id,positioningSeconds:5,confirmedTapeAndPosition:true)
+      }
+      let trial = SlowTrial(.slowForward3,route:bridge.route,seconds:10,context:"dvSP")!
+      let job = WholeTapeCaptureModel()
+      job.notifyWhenFinished = false
+      job.start(model:model,live:live,destination:parent,recovery:recovery,trial:trial)
+      precondition(job.active)
+      job.start(model:model,live:live,destination:parent,recovery:recovery,trial:trial)
+      let limit = ContinuousClock.now.advanced(by:.seconds(26))
+      while job.active && ContinuousClock.now < limit {
+        if test == .cancel && bridge.phase == .slowForward3 { job.requestStop() }
+        if bridge.pendingSlow {
+          precondition(!job.canConfirmPhysicalStop)
+          job.finishAfterPhysicalStop()
+          job.requestStop()
+        }
+        if test == .protective && job.needsAttention && job.canConfirmPhysicalStop {
+          live.physicalStop = true; job.finishAfterPhysicalStop()
+        }
+        try await Task.sleep(for:.milliseconds(30))
+      }
+      print("OFFLINE_SLOW",test,bridge.commands,job.status)
+      precondition(!job.active && live.receiveStarts == 1 && live.finalizationCount == 1)
+      let expected:[DeckCommand] = switch test {
+      case .cancel: [.play,.slowForward3,.stop]
+      case .priorToSubmission: [.play,.stop]
+      case .protective: [.play,.slowForward3]
+      case .targeted: [.play,.slowForward3,.play,.stop]
+      }
+      precondition(bridge.commands == expected)
+      precondition(test == .targeted ? model.sample?.operand == 0x35 : model.sample == nil)
+      if let plan = recovery?.journal.plan, let folder = recovery?.journal.directory {
+        recovery = nil // Release the single-writer lease before reopening.
+        let reopened = try DVGentleRecoveryJournal(directory:folder,creating:nil,
+          expectedSource:plan.source,expectedMapSHA256:plan.mapSHA256)
+        let snapshot = try await reopened.snapshot()
+        precondition(snapshot.attempts.count == 2 && snapshot.attempts.last?.slowOperand == 0x35)
+        precondition(snapshot.unresolved == nil && snapshot.chargedSeconds == 66)
+      }
+    }
   }
 
   @MainActor static func recoveryScenarios() async throws {

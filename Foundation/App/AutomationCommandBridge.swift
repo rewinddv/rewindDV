@@ -76,7 +76,7 @@ final class RewindDVCommandBridge {
     return (deck, route)
   }
 
-  private static func execute(_ command: RewindDVCommand, model: RewindDVModel,
+  static func execute(_ command: RewindDVCommand, model: RewindDVModel,
                               playback: OfflineDVPlaybackModel, surgery: SurgeryModel,
                               live: LiveMonitorModel, wholeTape: WholeTapeCaptureModel,
                               installer: SystemExtensionInstaller,
@@ -91,7 +91,7 @@ final class RewindDVCommandBridge {
     if ["archive", "playback", "surgery", "map", "recovery", "multi_pass", "forensic_prefix"].contains(group),
        !isObservation, !isCancellation {
       guard !model.navigationLocked, !installer.isInFlight, !live.active,
-            !live.busy, !wholeTape.active else {
+            !live.busy, !wholeTape.active, !model.speedReview.busy else {
         throw CommandFailure.invalid("Offline operation unavailable while capture, deck work or activation is active")
       }
       if group == "map" || group == "recovery" {
@@ -106,6 +106,121 @@ final class RewindDVCommandBridge {
         guard !tapeMap.busy, !multiPass.busy else {
           throw CommandFailure.invalid("Prefix recovery is locked by another offline operation")
         }
+      }
+    }
+    if group == "speed" || group == "slow" {
+      let review = model.speedReview
+      let args = command.arguments
+      func validate(_ keys:Set<String>,optional:Set<String> = []) throws {
+        guard keys.isSubset(of:args.keys), Set(args.keys).isSubset(of:keys.union(optional)) else {
+          throw CommandFailure.invalid("Unexpected or missing speed arguments")
+        }
+      }
+      func object<T:Encodable>(_ value:T) throws -> Any {
+        try JSONSerialization.jsonObject(with:JSONEncoder().encode(value))
+      }
+      func idle() throws {
+        guard !review.busy, !model.navigationLocked, !installer.isInFlight, !live.active, !live.busy,
+          !wholeTape.active, !tapeMap.busy, !multiPass.busy, !forensicPrefix.busy, !surgery.busy, !recovery.busy else {
+          throw CommandFailure.invalid("An operation owns the deck, receiver or analysis workspace")
+        }
+      }
+      if group == "slow" && command.name != "slow.profile" && RewindDVRuntimeOptions.hardwareDisabled {
+        throw CommandFailure.invalid("Hardware disabled")
+      }
+      switch command.name {
+      case "slow.profile":
+        try validate(["guid"])
+        guard let guid = UInt64(args["guid"]!), guid != 0 else { throw CommandFailure.invalid("Expected a decimal GUID") }
+        return model.slowHistory.profile(guid)
+      case "slow.inquire":
+        try validate(["guid","stopped"]); try idle()
+        let (deck,_) = try readyForDeck(model,live,wholeTape,installer)
+        guard !live.lockedOut, args["guid"] == String(deck.guid), args["stopped"] == "true",
+          let id = model.checkSlow() else { throw CommandFailure.invalid("Confirm the idle selected deck and read its single tape subunit first") }
+        return ["id":id.uuidString,"motion":false]
+      case "slow.cancel":
+        try validate(["id"])
+        guard let id = model.slowInquiryID, id.uuidString == args["id"] else { throw CommandFailure.invalid("Inquiry changed") }
+        model.slowCancelled = true
+        return ["cancellationRequested":true]
+      case "slow.characterize":
+        try validate(["guid","mode","seconds","destination","intent","context"]); try idle()
+        let (deck,route) = try readyForDeck(model,live,wholeTape,installer)
+        let parent = try fileURL("destination",from:command)
+        guard args["guid"] == String(deck.guid), args["intent"] == "attended-stopped-write-protected-native-dv",
+          let mode = DeckCommand.slowForwardModes.first(where: { String(format:"%02X",$0.rawValue) == args["mode"] }),
+          let seconds = Int(args["seconds"]!), let trial = SlowTrial(mode,route:route,seconds:seconds,context:args["context"]!),
+          model.permitsSlow(trial), FileManager.default.isWritableFile(atPath:parent.path) else {
+          throw CommandFailure.invalid("Confirm operator intent, selected deck, supported mode, native tape, duration and writable destination")
+        }
+        wholeTape.start(model:model,live:live,destination:parent,trial:trial)
+        guard wholeTape.active, wholeTape.slowTrial?.id == trial.id else { throw CommandFailure.invalid("No transport ownership") }
+        model.monitorSource = .deck; model.page = .capture
+        return ["id":trial.id.uuidString,"accepted":true]
+      case "slow.stop":
+        try validate(["id"])
+        guard let trial = wholeTape.slowTrial, trial.id.uuidString == args["id"], wholeTape.canRequestStop else {
+          throw CommandFailure.invalid("Trial has changed or already stopped")
+        }
+        wholeTape.requestStop(); return ["stopRequested":true]
+      case "slow.status":
+        try validate([])
+        let available = (try? idle()) != nil && !live.lockedOut && !model.refreshFailed
+        var state:[String:Any] = ["schema":"rewinddv.slow.v1","inquiry":model.slowMessage,
+          "rows":DeckCommand.slowForwardModes.map { c -> [String:Any] in
+            let entry = model.slowReport?.entries.first { $0.command == c }
+            return ["mode":String(format:"%02X",c.rawValue),"detail":entry?.detail ?? model.previousSupport(c),
+              "available":model.slowReport?.permits(c,on:model.selectedRoute) == true && available]
+          }]
+        state["inquiryID"] = model.slowInquiryID?.uuidString
+        if let trial = wholeTape.slowTrial {
+          state["trialID"] = trial.id.uuidString; state["active"] = wholeTape.active
+          state["status"] = wholeTape.status; state["outcome"] = wholeTape.slowOutcome
+        }
+        return state
+      case "speed.compare":
+        try validate(["reference","received","context"]); try idle()
+        let x = try fileURL("reference",from:command), y = try fileURL("received",from:command)
+        guard let context = DVSpeedAnalysis.Context(rawValue:args["context"]!) else { throw CommandFailure.invalid("Unknown source context") }
+        review.set(x,base:true); review.set(y,base:false); review.context = context
+        review.compare(model:model); return ["id":review.id.uuidString]
+      case "speed.status":
+        try validate([],optional:["run","candidate"])
+        var state = review.redacted
+        state["schema"] = "rewinddv.speed-status.v1"
+        state["exportState"] = review.exportState
+        state["id"] = review.id.uuidString; state["busy"] = review.busy; state["message"] = review.message
+        if let r = review.report {
+          state["runs"] = r.timeline.count; state["candidates"] = r.candidates.count; state["reviewed"] = review.decisions.count
+          if let input = args["run"] {
+            guard let n = Int(input), r.timeline.indices.contains(n) else { throw CommandFailure.invalid("Unknown run") }
+            state["run"] = try object(r.timeline[n])
+          }
+          if let input = args["candidate"] {
+            guard let n = Int(input), r.candidates.indices.contains(n) else { throw CommandFailure.invalid("Unknown candidate") }
+            state["candidate"] = try object(r.candidates[n]); state["choice"] = review.decisions[r.candidates[n].frame]?.rawValue
+          }
+        }
+        return state
+      case "speed.summary": try validate([]); return review.redacted
+      case "speed.choose":
+        try validate(["id","frame","choice"]); try idle()
+        guard args["id"] == review.id.uuidString, let frame = Int(args["frame"]!),
+          let choice = DVSpeedAnalysis.Choice(rawValue:args["choice"]!) else { throw CommandFailure.invalid("Review or selection unavailable") }
+        try review.choose(frame,choice); return ["recorded":true]
+      case "speed.export":
+        try validate(["id","destination","kind"]); try idle()
+        guard args["id"] == review.id.uuidString, let kind = args["kind"], ["comparison","derivative"].contains(kind) else {
+          throw CommandFailure.invalid("Review changed or export kind invalid")
+        }
+        try review.publish(fileURL("destination",from:command),media:kind == "derivative")
+        return ["accepted":true]
+      case "speed.cancel":
+        try validate(["id"])
+        guard review.busy && args["id"] == review.id.uuidString else { throw CommandFailure.invalid("No matching operation") }
+        review.cancel(); return ["cancellationRequested":true]
+      default: throw CommandFailure.invalid("Unknown speed operation")
       }
     }
     switch command.name {
@@ -560,14 +675,14 @@ final class RewindDVCommandBridge {
                                            "rewind": .rewind, "fast_forward": .fastForward,
                                            "shuttle_forward": .shuttleForward,
                                            "shuttle_reverse": .shuttleReverse]
-      guard let action = actions[value],
+      guard let action = actions[value], let monitor = action.monitorAction,
             WorkspaceCapabilities(source: .deck, fileReady: false, filePlaying: false,
               deckSelected: true, busy: false, lockedOut: false,
               requiresSupervisedStop: model.requiresSupervisedStop, fastForwardSupported: model.fastForwardAvailable,
               liveMonitoring: live.active && !live.busy, ingestActive: live.ingestActive,
               shuttleForwardSupported: model.capabilityReport?.permits(.shuttleForward, on: route) == true,
               shuttleReverseSupported: model.capabilityReport?.permits(.shuttleReverse, on: route) == true)
-              .allows(action.monitorAction) else {
+              .allows(monitor) else {
         throw CommandFailure.invalid("Deck action not permitted by current capability or operation state")
       }
       model.monitorSource = .deck
@@ -727,7 +842,8 @@ final class RewindDVCommandBridge {
      } ?? [],
      "attempts": model.snapshot?.attempts.map {
        ["id": $0.id.uuidString, "target": $0.target, "phase": $0.phase.rawValue,
-        "chargedSeconds": $0.chargedSeconds] as [String: Any]
+        "chargedSeconds": $0.chargedSeconds, "mode": $0.slowOperand.map { String(format:"%02X",$0) } ?? "normal",
+        "outcome": $0.result?.outcome ?? "pending"] as [String: Any]
      } ?? []]
   }
 }
@@ -894,7 +1010,7 @@ private final class RewindDVLocalCommandServer: @unchecked Sendable {
 }
 
 private extension DeckCommand {
-  var monitorAction: MonitorAction {
+  var monitorAction: MonitorAction? {
     switch self {
     case .play: .play
     case .stop: .stop
@@ -902,6 +1018,7 @@ private extension DeckCommand {
     case .fastForward: .fastForward
     case .shuttleForward: .shuttleForward
     case .shuttleReverse: .shuttleReverse
+    default: nil // Supervised slow modes never enter the generic deck console.
     }
   }
 }

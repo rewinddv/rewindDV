@@ -10,23 +10,27 @@ root = Path(__file__).resolve().parents[2]
 env = os.environ.copy()
 with tempfile.TemporaryDirectory(prefix='rewinddv-cli-regression-') as tmp:
     catalog = {}
-    for name, flag, expected in [('full', [], 66), ('offline', ['-D', 'REWINDDV_OFFLINE_DISTRIBUTION'], 57)]:
+    for name, flag, expected in [('full', [], 78), ('offline', ['-D', 'REWINDDV_OFFLINE_DISTRIBUTION'], 64)]:
         exe = str(Path(tmp) / name)
         subprocess.run(['xcrun','swiftc','-parse-as-library','-O',*flag,
                         str(root/'Foundation/Tools/RewindDVCommandCLI/main.swift'),str(root/'Foundation/Sources/RewindDVMonitorCore/ProductIdentity.swift'),'-o',exe], env=env,check=True)
-        assert subprocess.check_output([exe, '--version'], text=True).strip() == 'rewindDV 0.1.26 (Beta) · App 216 · Driver 206'
+        assert subprocess.check_output([exe, '--version'], text=True).strip() == 'rewindDV 0.1.27 (Beta) · App 217 · Driver 207'
         identity_response = subprocess.run([exe, 'mcp'], input=json.dumps({'jsonrpc':'2.0','id':0,'method':'initialize'})+'\n', text=True, capture_output=True, check=True)
-        assert json.loads(identity_response.stdout)['result']['serverInfo']['version'] == '0.1.26'
+        assert json.loads(identity_response.stdout)['result']['serverInfo']['version'] == '0.1.27'
         response = subprocess.run([exe,'mcp'], input=json.dumps({'jsonrpc':'2.0','id':1,'method':'tools/list'})+'\n',
                                   text=True,capture_output=True,check=True)
         tools = json.loads(response.stdout)['result']['tools']
         assert len(tools) == expected and len({t['name'] for t in tools}) == expected
         catalog[name] = {t['name'] for t in tools}
     excluded = catalog['full'] - catalog['offline']
-    assert len(excluded) == 9 and catalog['offline'] < catalog['full']
+    assert {name for name in excluded if name.startswith("rewinddv_slow_")} == {
+        "rewinddv_slow_" + name for name in ("inquire","characterize","status","stop","cancel")}
+    assert "rewinddv_slow_profile" in catalog["offline"]
+    assert all("rewinddv_speed_" + name in catalog["offline"] for name in ("compare","status","choose","summary","export","cancel"))
+    assert len(excluded) == 14 and catalog['offline'] < catalog['full']
     for name in sorted(excluded):
         response = subprocess.run([str(Path(tmp)/'offline'),'mcp'], input=json.dumps({
             'jsonrpc':'2.0','id':2,'method':'tools/call','params':{'name':name,'arguments':{}}})+'\n',
             text=True,capture_output=True,check=True)
         assert json.loads(response.stdout)['error']['code'] == -32602
-    print('PASS: normal66/offline57 inventories; all9hardware calls reject locally; no socket or hardware calls')
+    print('PASS: normal78/offline64 inventories; all 14 hardware calls reject locally; no socket or hardware calls')

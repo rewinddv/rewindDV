@@ -441,3 +441,58 @@ private actor TapeMapGate {
     #expect(!FileManager.default.fileExists(atPath: destination.path))
   }
 }
+
+private func scanTapeLedgerBytes(_ input: Data, _ visit: (Data, Data) throws -> Void) throws -> UInt64 {
+  var total: UInt64 = 0
+  try withTapeMapTemporaryDirectory { directory in
+    let file = directory.appendingPathComponent("frames.ndjson")
+    try input.write(to: file, options: .withoutOverwriting)
+    let handle = try FileHandle(forReadingFrom: file)
+    defer { try? handle.close() }
+    total = try DVTapeEvidenceLedgerReader.scanLines(
+      fd: handle.fileDescriptor, maximumLineBytes: 1_048_576, visit)
+  }
+  return total
+}
+
+@Test func tapeLedgerScannerPreservesBytesAndRetainedLinesAcrossReads() throws {
+  // End LF on a read boundary, split a UTF-8 sequence, then start LF on a boundary.
+  func record(_ byte: UInt8, _ count: Int, ending: [UInt8] = [10]) -> Data {
+    Data(repeating: byte, count: count) + Data(ending)
+  }
+  let expected: [Data] = [
+    record(65, 65_535),
+    record(66, 65_535, ending: [0xc3, 0xa9, 13, 10]),
+    record(67, 65_533),
+    Data([0, 10]), Data([13, 10]), Data([68, 10]),
+    record(69, 1_048_574),
+    record(70, 1_048_575),
+  ]
+  let input = expected.reduce(into: Data()) { $0.append($1) }
+  var raw: [Data] = [], content: [Data] = []
+  let total = try scanTapeLedgerBytes(input) { content.append($0); raw.append($1) }
+  #expect(total == UInt64(input.count))
+  #expect(raw == expected)
+  #expect(content == expected.map { Data($0.dropLast()) })
+  #expect(content.allSatisfy { $0.startIndex == 0 })
+  #expect(try scanTapeLedgerBytes(Data()) { _, _ in Issue.record("Unexpected row") } == 0)
+}
+
+@Test func tapeLedgerScannerRejectsMalformedTailsAfterValidRecord() throws {
+  let first = Data([65, 10])
+  for (tail, reason) in [
+    (Data([10]), "contains an empty record"),
+    (Data([0, 13]), "final record is incomplete"),
+    (Data(repeating: 66, count: 1_048_576) + Data([10]), "line exceeds bounded size"),
+    (Data(repeating: 67, count: 1_048_577), "line exceeds bounded size"),
+  ] {
+    var rows: [Data] = []
+    do {
+      _ = try scanTapeLedgerBytes(first + tail) { _, raw in rows.append(raw) }
+      Issue.record("Accepted malformed ledger tail")
+    } catch DVIngestError.invalidEvidence(let message) {
+      #expect(message == "tape evidence ledger " + reason)
+    }
+    #expect(rows == [first])
+  }
+}

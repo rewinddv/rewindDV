@@ -113,3 +113,93 @@ private func fixture(_ command: DeckCommand = .fastForward, supported: Bool = tr
   #expect(json["schema"] as? String == "rewinddv.transport-capabilities.v1")
   #expect(json["query"] as? String == "Fast-forward tape")
 }
+
+@Test func explicitSlowCatalogIsAdditiveAndClosed() throws {
+  var data = Data(count: 200)
+  for (i,v) in [UInt32(2),200,7,63,1,128,512,2].enumerated() { put(v,i*4,&data) }
+  #expect(TransportCapabilityCatalog.commands.count == 6)
+  #expect(DeckCommand.slowForwardModes.count == 7)
+  for (i,c) in DeckCommand.slowForwardModes.enumerated() {
+    let mode = UInt8(49 + i), o = 32 + i * 24
+    for (j,v) in [UInt32(mode),13,4,4].enumerated() { put(v,o+j*4,&data) }
+    data.replaceSubrange(o+16..<o+24, with: [2,32,195,mode,0,32,195,mode])
+    let r = try route()
+    func read(_ data: Data) throws -> TransportCapabilityResult {
+      try .init(data:data,requestID:1,operationID:2,attemptID:3,route:r,command:c)
+    }
+    #expect(!TransportCapabilityCatalog.commands.contains(c))
+    #expect(try read(fixture(c)).conditionalAuthorization)
+    #expect(try read(fixture(c,supported:false)).support == .notImplemented)
+    var bad = try fixture(c)
+    bad[211] ^= 1
+    #expect(throws:ControlWireError.self) { try read(bad) }
+    bad = try fixture(c); put(UInt32(2),140,&bad)
+    bad.replaceSubrange(720..<1264,with:Data(bad[176..<720]))
+    #expect(throws:ControlWireError.self) { try read(bad) }
+  }
+  try TransportCapabilityCatalog.validate(data,slow:true)
+  #expect(throws:ControlWireError.self) { try TransportCapabilityCatalog.validate(data) }
+  for i in data.indices {
+    var bad = data; bad[i] ^= 1
+    #expect(throws:ControlWireError.self) { try TransportCapabilityCatalog.validate(bad,slow:true) }
+  }
+}
+
+@Test func speedDiscoveryRequiresValidatedSingleTapeZero() throws {
+  let r = try route()
+  func inventory(_ descriptor:UInt8,validated:Bool=true,duplicate:Bool=false) -> DeviceInspectionReport {
+    let query = InspectorQuery.subunitInfo(page:0)
+    let row = DeviceInspectionEntry(query:query,disposition:"fixture",facts:[],
+      response:[12,255,49,7,descriptor,255,255,255],validatedObservation:validated)
+    return .init(deck:.init(guid:r.guid,generation:4,node:1,state:1,vendor:"test",model:"test"),
+      observedAt:Date(),receiptURL:URL(fileURLWithPath:"/synthetic"),entries:duplicate ? [row,row] : [row],
+      completion:"test",controlLockedOut:false,route:r,validatedTransportState:nil)
+  }
+  #expect(inventory(0x20).singleTapeZero)
+  #expect(!inventory(0x20,validated:false).singleTapeZero)
+  #expect(!inventory(0x20,duplicate:true).singleTapeZero)
+  #expect(!inventory(0x21).singleTapeZero)
+  #expect(!inventory(0x18).singleTapeZero)
+  let partial = TransportCapabilityReport(route:r,observedAt:Date(),receiptURL:URL(fileURLWithPath:"/synthetic"),
+    entries:[.init(command:.slowForward2,support:.implemented,detail:"ok",responses:[],conditionalAuthorization:true)],
+    completion:"test",lockedOut:false)
+  #expect(partial.permits(.slowForward2,on:r))
+  #expect(!partial.permits(.slowForward1,on:r))
+  #expect(!partial.permits(.slowForward2,on:try route(13)))
+}
+
+@Test func speedSequenceRequiresObservedTailAndNoReplay() throws {
+  let normal:[UInt8] = [12,32,195,117], slow:[UInt8] = [12,32,195,49]
+  let r = try route()
+  #expect(SlowTrial(.play,route:r,seconds:15,context:"dvSP") == nil)
+  #expect(SlowTrial(.slowForward2,route:r,seconds:31,context:"dvSP") == nil)
+  #expect(SlowTrial(.slowForward2,route:r,seconds:12,context:"hdv") == nil)
+  let token = SlowIntent(seconds:20)
+  #expect(token.permitted); token.revoke(); #expect(!token.permitted)
+  for operand in UInt8(49)...55 {
+    var s = SlowTrial.Sequence(), transitions = [SlowTrial.Sequence.Action]()
+    for n in 0..<40 {
+      let response = s.stage == .slow ? [12,32,195,operand] : normal
+      let time = UInt64(n+1)*500_000_000, frames = UInt64(n*12)
+      var copy = s
+      #expect(copy.observe(response:response,time:time,frames:frames,holdSeconds:10,cancelled:true,receiving:true) == .stop)
+      copy = s
+      #expect(copy.observe(response:response,time:time,frames:frames,holdSeconds:10,cancelled:false,receiving:false) == .unsafe)
+      copy = s
+      #expect(copy.observe(response:[12,32,196,49],time:time,frames:frames,holdSeconds:10,cancelled:false,receiving:true) == .unsafe)
+      if s.stage == .slow {
+        copy = s
+        #expect(copy.observe(response:normal,time:time,frames:frames,holdSeconds:10,cancelled:false,receiving:true) == .stop)
+        if s.slowStart != nil && operand != 49 {
+          copy = s
+          #expect(copy.observe(response:slow,time:time,frames:frames,holdSeconds:10,cancelled:false,receiving:true) == .stop)
+        }
+      }
+      let action = s.observe(response:response,time:time,frames:frames,holdSeconds:10,cancelled:false,receiving:true)
+      if action != .wait { transitions.append(action) }
+      if action == .completed { break }
+    }
+    #expect(transitions == [.enterSlow,.returnToPlay,.completed])
+    #expect(s.slowStart?.mode == operand)
+  }
+}

@@ -170,7 +170,7 @@ final class InspectorFlight: @unchecked Sendable {
       protocolReference: tapeStateProbe
         ? "TA2004005 Tape Recorder/Player2.4 sections4.3/4.12/4.28/4.29; PDF SHA256 1feebabb10c03772124e88b375c47a12a6ef3a1d9ca3d25c5c07473077b048a1; typed DV ATN/medium/transport/current-timecode STATUS; BOT/EOT unqualified; wire ABI v1; no implementation code imported"
         : capabilityProbe
-        ? "Behavioral standards references, no implementation code imported: AV/C General4.0 TA1999026 section9.3; Tape Recorder/Player2.4 TA2004005 section4.30 Table47; closed transport catalog wireABI1"
+        ? "Behavioral standards references, no implementation code imported: AV/C General4.0 TA1999026 section9.3; Tape Recorder/Player2.4 TA2004005 sections4.15 and 4.30; transport catalog v1 and slow extension v2"
         : "AV/C General 4.0 TA1999026 sections11.2/11.3/12.1.1.3; Apple IOFireWireAVC fc4fb8ef578f9cb4d7ec74e32726d9b5bdb15425 UNIT/SUBUNIT; ASFW ac8a124a683d2f8201cd14ee0d2de8265e4834f0 unit PLUG INFO; wire ABI v1",
       utc: Date().ISO8601Format(),
       hostUptimeNanoseconds: compact == nil ? nil : DispatchTime.now().uptimeNanoseconds,

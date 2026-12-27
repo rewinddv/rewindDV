@@ -3,8 +3,8 @@ import Testing
 @testable import RewindDVMonitorCore
 
 @Test func canonicalHostMetadataFailsClosedOnComponentMismatch() {
-  let info: [String: Any] = ["CFBundleShortVersionString":"0.1.26", "CFBundleVersion":"216",
-    "RewindDVProductVersion":"0.1.26", "RewindDVReleaseChannel":"beta", "RewindDVRequiredDriverBuild":"206", "RewindDVRequiredDriverVersion":"0.1.26"]
+  let info: [String: Any] = ["CFBundleShortVersionString":"0.1.27", "CFBundleVersion":"217",
+    "RewindDVProductVersion":"0.1.27", "RewindDVReleaseChannel":"beta", "RewindDVRequiredDriverBuild":"207", "RewindDVRequiredDriverVersion":"0.1.27"]
   #expect(ProductIdentity.matchesHost(info))
   for (key, bad) in [("CFBundleVersion","190"), ("RewindDVRequiredDriverBuild","194"),
     ("RewindDVRequiredDriverVersion","0.1.10"),
@@ -14,6 +14,6 @@ import Testing
     changed.removeValue(forKey: key)
     #expect(!ProductIdentity.matchesHost(changed))
   }
-  #expect(ProductIdentity.display == "rewindDV 0.1.26 (Beta)")
+  #expect(ProductIdentity.display == "rewindDV 0.1.27 (Beta)")
   #expect(ProductIdentity.appBuild != ProductIdentity.driverBuild)
 }

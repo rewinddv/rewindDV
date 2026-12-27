@@ -272,13 +272,21 @@ private actor WholeTapeEvidence {
   private var stopRequestedUptime: UInt64?
   @Published private(set) var finalizing = false
   var canRequestStop: Bool { active && !stopRequested && !finalizing }
-  var canConfirmPhysicalStop: Bool { active && !finalizing }
+  var canConfirmPhysicalStop: Bool { active && !finalizing && !motionInFlight }
+  @Published private var motionInFlight = false
+  private(set) var supervisedPass = false
+  private var completedTrial = false
+  private var automaticStop: String?
   private var physicalStopConfirmed = false
   @Published private(set) var resetRecoveryCount = 0
   private var progressRecorded = false
   private var receiverPrepared = false
   private var motionMayPersist = false
   private var accountingFailure: String?
+  @Published private(set) var slowTrial: SlowTrial?
+  @Published private(set) var slowOutcome = ""
+  private var slowIntent: SlowIntent?
+  private var speedSequence = SlowTrial.Sequence()
   private var recoveryDeadline: Task<Void, Never>?
   private var recoveryForcePhysicalStop = false
   private var recoveryStarted: ContinuousClock.Instant?
@@ -300,22 +308,30 @@ private actor WholeTapeEvidence {
   /// STOP can use the FCP owner. Cancellation only revokes future job actions.
   func requestStop() {
     guard canRequestStop else { return }
+    slowIntent?.revoke()
     stopRequested = true
     stopRequestedUptime = DispatchTime.now().uptimeNanoseconds
     status = "STOP requested — waiting for the current deck request, then confirming mechanical stop. Reception continues until stopped."
   }
   func finishAfterPhysicalStop() {
     guard canConfirmPhysicalStop else { return }
-    physicalStopConfirmed = true; stopRequested = true
+    slowIntent?.revoke(); physicalStopConfirmed = true; stopRequested = true
   }
 
-  func start(model: RewindDVModel, live: LiveMonitorModel, destination: URL, recovery: RecoveryRequest? = nil) {
+  func start(model: RewindDVModel, live: LiveMonitorModel, destination: URL, recovery: RecoveryRequest? = nil,
+    trial: SlowTrial? = nil) {
+    if let trial {
+      guard !active, model.permitsSlow(trial),
+        recovery.map({ $0.journal.plan.budget.passSeconds >= trial.seconds+9 }) ?? true else { return }
+    }
     guard !active, !live.active, !live.busy, !live.lockedOut,
       let deck = model.selectedDeck, let route = model.selectedRoute,
       model.acquireWholeTapeOwnership() else {
       if recovery != nil { status = "Recovery not started: idle deck/receiver and exclusive transport ownership are required. No command or attempt was issued." }
       return
     }
+    supervisedPass = recovery != nil || trial != nil
+    completedTrial = false; automaticStop = nil; slowTrial = trial; slowIntent = nil; speedSequence = .init(); slowOutcome = ""
     active = true; needsAttention = false; stopRequested = false; finalizing = false
     stopRequestedUptime = nil
     physicalStopConfirmed = false; receiverPrepared = false; evidenceURL = nil
@@ -354,27 +370,39 @@ private actor WholeTapeEvidence {
         status = "Checking the selected deck without moving tape…"
         let preflight = try await model.bridge.inspectDevice(deck, tapeStateOnly: true, expectedRoute: route)
         let digest = try await save(preflight, to: evidence)
-        guard !preflight.controlLockedOut,
+        guard !preflight.controlLockedOut, trial == nil || preflight.singleTransportObservation,
           preflight.validatedTransportState == [0x0c, 0x20, 0xc4, 0x60],
           preflight.entries.contains(where: { entry in
             guard entry.query == .tapeMediumInfo else { return false }
-            if case .dvCassette = AVCTapeStatusDecoder.medium(entry.response) { return true }
+            if case .dvCassette(_,let writeProtected) = AVCTapeStatusDecoder.medium(entry.response) {
+              return trial == nil || (entry.validatedObservation && writeProtected)
+            }
             return false
           }) else { throw JobError.attention("Preflight could not confirm a stopped deck with a DV cassette. No rewind or PLAY was sent.") }
         try await evidence.record(.preflightPassed, digest: digest)
         if stopRequested { throw JobError.cancelled }
-        if let recovery {
+        if recovery != nil || trial != nil {
           let stoppedAgain = try await model.bridge.inspectDevice(deck, transportOnly: true, expectedRoute: route)
           _ = try await save(stoppedAgain, to: evidence)
-          guard !stoppedAgain.controlLockedOut, stoppedAgain.route == route,
+          guard !stoppedAgain.controlLockedOut, stoppedAgain.route == route, trial == nil || stoppedAgain.singleTransportObservation,
             stoppedAgain.validatedTransportState == [0x0c,0x20,0xc4,0x60] else {
             throw JobError.attention("Recovery requires a second fresh stopped observation on the same route. No PLAY sent.")
           }
           // Reservation is fsync/reread-confirmed before receiving or motion.
           // The operator positioned the tape; no rewind or seek is performed.
-          recoveryAttempt = try await recovery.journal.reserve(target: recovery.target, route: routeID,
-            positioningSeconds: recovery.positioningSeconds, confirmedTapeAndPosition: recovery.confirmedTapeAndPosition)
-          let positioned = try await evidence.evidence("Supervised recovery; operator confirms physical tape and position. File frame targets are advisory, not seek authority. Plan \(recovery.journal.plan.id), attempt \(recoveryAttempt!.id)")
+          guard !stopRequested else { throw JobError.cancelled }
+          var description = "Operator confirmed tape and position. File targets are advisory."
+          if let trial {
+            guard trial.route == route, model.permitsSlow(trial) else { throw JobError.attention("Slow authorization changed") }
+            description += " Bounded slow trial \(trial.id), requested \(trial.command.title), context \(trial.context), \(trial.seconds)s slow interval."
+          }
+          if let recovery {
+            recoveryAttempt = try await recovery.journal.reserve(target: recovery.target, route: routeID,
+              positioningSeconds: recovery.positioningSeconds, confirmedTapeAndPosition: recovery.confirmedTapeAndPosition,
+              slowOperand: trial.map { UInt8($0.command.rawValue) })
+            description += " Plan \(recovery.journal.plan.id), attempt \(recoveryAttempt!.id)"
+          }
+          let positioned = try await evidence.evidence(description)
           try await evidence.record(.operatorPositionedRecoveryStart, digest: positioned)
         } else {
         status = "Rewinding to the starting boundary…"
@@ -404,13 +432,20 @@ private actor WholeTapeEvidence {
         if stopRequested { throw JobError.cancelled }
         if let recovery, let attempt = recoveryAttempt {
           try await recovery.journal.recordPlayIntent(attempt.id, route: routeID)
+        }
+        if recovery != nil || trial != nil {
           recoveryStarted = ContinuousClock.now
-          let budget = recovery.journal.plan.budget
+          let budget = recovery?.journal.plan.budget ?? DVGentleRecovery.Budget(passSeconds:(trial?.seconds ?? 0)+9)
+          if let trial { slowIntent = SlowIntent(seconds:trial.seconds+9) }
+          let limit = trial.map { $0.seconds+9 } ?? budget.passSeconds
           recoveryDeadline = Task { [weak self] in
             do {
-              try await Task.sleep(for: .seconds(budget.passSeconds))
+              try await Task.sleep(for: .seconds(limit))
               guard let self, self.active, !self.finalizing, self.recoveryStopped == nil else { return }
-              self.recoveryBudgetStop = true; self.requestStop()
+              if !self.stopRequested {
+                self.automaticStop = "Motion allowance reached"
+                self.recoveryBudgetStop = true; self.requestStop()
+              }
               self.status = "Recovery pass limit reached. Requesting STOP once; raw reception continues through the stop tail."
               try await Task.sleep(for: .seconds(budget.stopAllowanceSeconds))
               guard self.active, self.recoveryStopped == nil, !self.finalizing else { return }
@@ -420,8 +455,16 @@ private actor WholeTapeEvidence {
             } catch { /* Finished jobs cancel only their local deadline, never FCP. */ }
           }
         }
+        if let trial {
+          guard model.permitsSlow(trial), live.active, live.receiverReady, !live.lockedOut else { throw JobError.cancelled }
+        }
         try await command(.play, event: .playIntent, model: model, deck: deck, route: route, evidence: evidence)
         live.prepareCaptureTransportPlay()
+        if let trial {
+          try await runSlow(trial, model:model, live:live, deck:deck, route:route, evidence:evidence)
+          if let automaticStop { throw JobError.attention(automaticStop) }
+          throw JobError.cancelled
+        }
         status = "Capturing the tape. Missing timecode, metadata or DV signal does not stop receive."
         var playback = TapeMotionEvidence(routeIdentity: routeID, direction: .forwardPlayback)
         let endReceipt: String
@@ -503,11 +546,16 @@ private actor WholeTapeEvidence {
         }
         }
       } catch {
-        if let recorder {
+        if let trial, !stopRequested {
+          slowOutcome = "Incomplete · \(error.localizedDescription)"
+          automaticStop = "Trial \(trial.id) · \(slowOutcome)"
+          requestStop()
+        }
+        if let recorder, !completedTrial {
           do {
             if receiverPrepared { try await recorder.bindCapture(live.flightURL) }
             try await recorder.interrupt("Job interrupted: \(error.localizedDescription)",
-              operatorRequested: stopRequested && !recoveryBudgetStop, budgetExpired: recoveryBudgetStop)
+              operatorRequested: stopRequested && automaticStop == nil && !recoveryBudgetStop, budgetExpired: recoveryBudgetStop)
           } catch { noteAccountingFailure(error) }
         }
         if recovery != nil, recoveryStarted != nil { requestStop() }
@@ -526,6 +574,23 @@ private actor WholeTapeEvidence {
             await stopJob(model: model, live: live, deck: deck, route: route, recorder: recorder)
           }
         }
+      }
+      if let trial {
+        slowIntent?.revoke()
+        var observed: DVSpeedAnalysis.Observation?
+        if completedTrial, !physicalStopConfirmed, !needsAttention, accountingFailure == nil, !recoveryBudgetStop,
+          !live.active, !live.busy, !live.lockedOut, !live.mediaFormats.isMixed, !live.mediaFormats.requiresHDVExport,
+          let v = receiverPrepared ? live.verification : nil, v.integritySHA256Verified, v.nativeDVRereadVerified, !v.needsLossReview,
+          v.finalAcknowledgementConfirmed, !v.legacyStoppedSnapshotUsed,
+          let hash = v.nativeDVSHA256, let start = speedSequence.slowStart, let end = speedSequence.slowEnd,
+          start.frames < end.frames, end.frames <= v.completeDVFrames,
+          end.frames <= Int.max, end.time > start.time, speedSequence.stage == .tail {
+          observed = .init(first:Int(start.frames),end:Int(end.frames),elapsedNanoseconds:end.time-start.time,
+            operand:UInt8(trial.command.rawValue),reported:start.mode,captureSHA256:hash)
+        }
+        if slowOutcome.isEmpty { slowOutcome = automaticStop ?? "Stopped by operator" }
+        model.recordSlow(trial,observation:observed,note:slowOutcome)
+        status = slowOutcome + (observed == nil ? " · no qualified timing window. " : " · compare capture.dv with a normal reference. ") + status
       }
       if let recovery, let attempt = recoveryAttempt {
         // Completion here proves only saved bytes and stopped transport. It
@@ -726,9 +791,13 @@ private actor WholeTapeEvidence {
     if stopRequested { throw JobError.cancelled }
     // Keep a conservative STOP obligation even if perform throws after dispatch
     // but before it can return a report to the model.
+    let priorMotion = motionMayPersist
     motionMayPersist = true
+    motionInFlight = true
+    defer { motionInFlight = false }
     let report: ControlAttemptReport
-    do { report = try await model.bridge.perform(command, selectedDeck: deck, explicitlyArmed: true, expectedRoute: route) }
+    do { report = try await model.bridge.perform(command, selectedDeck: deck, explicitlyArmed: true, expectedRoute: route, slowIntent:slowIntent) }
+    catch is SlowIntent.RevokedBeforeSubmission { motionMayPersist = priorMotion; throw JobError.cancelled }
     catch { if recoveryStarted != nil { recoveryForcePhysicalStop = true }; throw error }
     model.wholeTapeControlCompleted(report)
     _ = try await evidence.evidence(report.message, source: report.receiptURL.appendingPathComponent("flight.ndjson"))
@@ -738,9 +807,89 @@ private actor WholeTapeEvidence {
     }
   }
 
+  /// One owner across normal lead-in, a single slow command and a single
+  /// return to normal. Uncertain or protective transitions never re-arm PLAY.
+  private func runSlow(_ trial:SlowTrial, model:RewindDVModel, live:LiveMonitorModel,
+    deck:DiscoveredDeck, route:FoundationRoute, evidence:WholeTapeEvidence) async throws {
+    func ready() -> Bool {
+      model.selectedRoute == route && model.permitsSlow(trial) && live.active && live.receiverReady &&
+      !live.lockedOut && !live.mediaFormats.requiresHDVExport && !live.mediaFormats.isMixed &&
+      !stopRequested && slowIntent?.permitted == true
+    }
+    var leadObserved = false
+    while ready() {
+      let check = try await model.bridge.inspectDevice(deck,transportOnly:true,expectedRoute:route)
+      // Latch faults before storage or a racing Stop can suspend this owner.
+      if check.controlLockedOut || check.transportFailure != nil || check.route != route ||
+        !check.singleTransportObservation || [[UInt8(12),32,196,48],[12,32,196,49],[12,32,193,96]]
+          .contains(where:{ $0 == check.validatedTransportState }) {
+        recoveryForcePhysicalStop = true
+      }
+      let time = live.frameSampleUptime, frames = live.completeFrames
+      let receipt = try await save(check,to:evidence)
+      guard !check.controlLockedOut, check.transportFailure == nil, check.route == route, check.singleTransportObservation else {
+        recoveryForcePhysicalStop = true
+        throw JobError.attention("Lost slow-trial transport authority")
+      }
+      guard ready() else { break }
+      let now = DispatchTime.now().uptimeNanoseconds
+      guard time > 0, now >= time, now-time <= 1_500_000_000 else {
+        throw JobError.attention("Stale receive progress")
+      }
+      if !leadObserved && speedSequence.stage == .lead && check.validatedTransportState == [12,32,195,117] {
+        leadObserved = true
+        live.markCaptureTransportPlaying(atUptimeNanoseconds:time)
+      }
+      let action = speedSequence.observe(response:check.validatedTransportState,time:time,frames:frames,
+        holdSeconds:trial.seconds,cancelled:stopRequested,receiving:live.active)
+      status = "\(trial.command.title) · \(speedSequence.stage) · \(frames) complete frames · measured speed pending comparison"
+      _ = try await evidence.evidence("Trial \(trial.id) sample=\(time) assembled=\(frames) statusReceipt=\(receipt) action=\(action)")
+      guard ready() else { break }
+      switch action {
+      case .wait: break
+      case .unsafe:
+        recoveryForcePhysicalStop = true
+        throw JobError.attention("Unexpected status, timing or stream. Use physical STOP.")
+      case .completed:
+        completedTrial = true
+        slowOutcome = "Return to normal observed with advancing DV"
+        automaticStop = "Trial \(trial.id) · \(slowOutcome)"
+        requestStop(); return
+      case .stop:
+        slowOutcome = "Unexpected return, protective stop or no progress"
+        automaticStop = "Trial \(trial.id) · \(slowOutcome)"
+        requestStop(); return
+      case .enterSlow, .returnToPlay:
+        let next = action == .enterSlow ? trial.command : DeckCommand.play
+        _ = try await evidence.evidence("Trial \(trial.id) one transition intent \(next.title) on \(Self.identity(route))")
+        guard ready(), DispatchTime.now().uptimeNanoseconds-time < 1_500_000_000 else { throw JobError.cancelled }
+        motionInFlight = true
+        defer { motionInFlight = false }
+        let response: ControlAttemptReport
+        do {
+          response = try await model.bridge.perform(next,selectedDeck:deck,explicitlyArmed:true,
+            expectedRoute:route,slowIntent:slowIntent)
+        } catch is SlowIntent.RevokedBeforeSubmission {
+          // The previous PLAY still owns STOP. No new command was sent.
+          throw JobError.cancelled
+        } catch { recoveryForcePhysicalStop = true; throw error }
+        model.wholeTapeControlCompleted(response)
+        guard response.disposition == .protocolAcceptedMotionUnverified else {
+          recoveryForcePhysicalStop = true
+          throw JobError.attention("Transition unconfirmed. Use physical STOP.")
+        }
+        _ = try await evidence.evidence(response.message,source:response.receiptURL.appendingPathComponent("flight.ndjson"))
+      }
+      try await Task.sleep(for:.milliseconds(500))
+    }
+    if !stopRequested { throw JobError.attention("Trial limit, format change or receiver no longer ready") }
+  }
+
   private func stopJob(model: RewindDVModel, live: LiveMonitorModel, deck: DiscoveredDeck,
     route: FoundationRoute, recorder: WholeTapeEvidence?) async {
-    if !physicalStopConfirmed && (motionMayPersist || model.requiresSupervisedStop) {
+    var confirmedStopReceipt: String?
+    let stopRequired = motionMayPersist || model.requiresSupervisedStop
+    if !physicalStopConfirmed && stopRequired {
       do {
         if recoveryForcePhysicalStop { throw JobError.attention("Recovery motion authority uncertain; physical STOP required") }
         // perform revalidates the COMPLETE pinned route. No stale-route STOP.
@@ -771,7 +920,7 @@ private actor WholeTapeEvidence {
             do { observationReceipt = try await save(observation, to: recorder) }
             catch { noteAccountingFailure(error) }
           }
-          guard !observation.controlLockedOut, observation.transportFailure == nil, observation.route == route else {
+          guard !observation.controlLockedOut, observation.transportFailure == nil, observation.route == route, slowTrial == nil || observation.singleTransportObservation else {
             throw JobError.attention("STOP observation uncertain")
           }
           let decision = stopped.observe(response: observation.validatedTransportState,
@@ -788,7 +937,10 @@ private actor WholeTapeEvidence {
             model.wholeTapeStopObserved()
             if let receipt = observationReceipt { stableStopReceipts.append(receipt) }
             if let recorder {
-              do { try await recorder.stopEvidence(.deviceObserved, receipts: Array(stableStopReceipts.suffix(2))) }
+              do {
+                try await recorder.stopEvidence(.deviceObserved, receipts: Array(stableStopReceipts.suffix(2)))
+                confirmedStopReceipt = observationReceipt
+              }
               catch { noteAccountingFailure(error) }
             }
             break
@@ -822,7 +974,8 @@ private actor WholeTapeEvidence {
     // summary write must not delay dispatch of the operator's STOP command.
     if let recorder {
       do {
-        let receipt = try await recorder.evidence("Operator requested job stop; requested_uptime_ns=\(stopRequestedUptime.map(String.init) ?? "unknown"); request alone is not stopped evidence")
+        let cause = automaticStop ?? "Operator requested job stop"
+        let receipt = try await recorder.evidence("\(cause); stop_required=\(stopRequired); requested_uptime_ns=\(stopRequestedUptime.map(String.init) ?? "unknown"); request alone is not stopped evidence")
         try await recorder.stopEvidence(.requested, receipts: [receipt])
       } catch { noteAccountingFailure(error) }
     }
@@ -833,7 +986,7 @@ private actor WholeTapeEvidence {
       status = "Tape stopped. Saving the remaining packets and verifying the interrupted capture — do not quit or disconnect the destination."
       await live.stopAndWait()
     }
-    status = (recoveryBudgetStop ? "Recovery PLAY allowance reached; STOP confirmed. " : "Job stopped by operator — not a whole-tape completion. ")
+    status = ((automaticStop ?? "Job stopped by operator") + ". ")
       + (receiverPrepared ? live.ingestDetail : "No capture was started.")
     if let recorder {
       do {
@@ -841,6 +994,24 @@ private actor WholeTapeEvidence {
           dv: receiverPrepared ? live.verification : nil, hdv: receiverPrepared ? live.hdvVerification : nil,
           receiveClosed: receiverPrepared && !live.active && !live.busy && !live.lockedOut)
         if resetRecoveryCount > 0 { try await recorder.verifyResetSegments() }
+        if completedTrial {
+          if let receipt = confirmedStopReceipt, !physicalStopConfirmed, !recoveryBudgetStop,
+            !live.active, !live.busy, !live.lockedOut, accountingFailure == nil,
+            let dv = live.verification, let flight = live.flightURL,
+            !dv.needsLossReview, dv.finalAcknowledgementConfirmed, !dv.legacyStoppedSnapshotUsed,
+            dv.completeDVFrames > 0, dv.nativeDVSHA256 != nil {
+            try await recorder.record(.transportStopped,digest:receipt)
+            try await recorder.record(.supervisedRecoveryEnd,digest:receipt)
+            let digest = try await recorder.evidence("Supervised slow window finished. Coverage remains unproved.",
+              source:flight.appendingPathComponent(dv.verificationFile))
+            try await recorder.record(.receiveDrained,digest:digest,frames:dv.completeDVFrames)
+            try await recorder.record(.verificationPassed,digest:digest,frames:dv.completeDVFrames)
+          } else {
+            needsAttention = true
+            try await recorder.interrupt("Trial ended without confirmed stop and clean DV closure.",
+              operatorRequested:false,budgetExpired:recoveryBudgetStop)
+          }
+        }
         let summary = try await recorder.summary()
         status = summary.text
         if summary.evidence?.verification?.passed != true && receiverPrepared { needsAttention = true }

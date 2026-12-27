@@ -308,3 +308,11 @@ func multiPassIndependentRereadCatchesOutputCorruption(name: String) async throw
     }
   }
 }
+
+@Test func speedDerivativeIsNotAnIndependentPass() async throws {
+  let frames = (0..<6).map { mergeFrame($0) }
+  try await mergeFiles([frames,frames]) { inputs,root,_ in
+    try Data("{}".utf8).write(to:root.appendingPathComponent("speed-review.json"))
+    await #expect(throws:Error.self) { try await DVMultiPass.compare(inputs) }
+  }
+}

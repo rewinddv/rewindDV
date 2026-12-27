@@ -36,6 +36,7 @@ final class TapeEvidenceMapModel: ObservableObject {
     return .init(map: reader, source: originalSource)
   }
   private var originalSource: DVVerifiedFrameSource?
+  private(set) var verifiedDVURL: URL?
   private var sourceAccess: URL?
   private var selectedRecord: DVTapeEvidenceMapExporter.FrameRecord?
   private var detailTask: Task<Void, Never>?
@@ -284,7 +285,7 @@ final class TapeEvidenceMapModel: ObservableObject {
     guard !busy, let reader else { return }
     let selected = selectedRecord
     visualReview.reset()
-    clearSelection(); originalSource = nil
+    clearSelection(); originalSource = nil; verifiedDVURL = nil
     if let sourceAccess { sourceAccess.stopAccessingSecurityScopedResource() }
     sourceAccess = url.startAccessingSecurityScopedResource() ? url : nil
     busy = true; sourceProgress = 0
@@ -306,7 +307,7 @@ final class TapeEvidenceMapModel: ObservableObject {
       do {
         let source = try await withTaskCancellationHandler { try await worker.value } onCancel: { worker.cancel() }
         try Task.checkCancellation()
-        originalSource = source
+        originalSource = source; verifiedDVURL = url
         sourceMessage = "Original DV verified. Select a frame to inspect picture, blocks, metadata and original bytes."
         if let selected { select(selected) }
         else if let first = page?.records.first { select(first) }
@@ -344,7 +345,7 @@ final class TapeEvidenceMapModel: ObservableObject {
     sceneMessage = "Propose recording-marker and format boundaries from verified original bytes. All cuts require review."
     reportProgress = nil; reportDirectory = nil; externalReport = nil
     reportMessage = "Portable reports preserve original-byte provenance. Export requires the original DV to be verified."
-    clearSelection(); originalSource = nil
+    clearSelection(); originalSource = nil; verifiedDVURL = nil
     if let sourceAccess { sourceAccess.stopAccessingSecurityScopedResource() }; sourceAccess = nil
     sourceMessage = "Locate the original DV to verify its hash and inspect exact bytes."
     reader = nil

@@ -7,6 +7,7 @@ struct DeviceInspectionEntry: Sendable, Identifiable {
   let disposition: String
   let facts: [InspectorFact]
   let response: [UInt8]
+  var validatedObservation = false
 }
 
 struct DeviceInspectionReport: Sendable {
@@ -25,6 +26,30 @@ struct DeviceInspectionReport: Sendable {
   /// A consumed terminal transport failure is not a valid empty observation.
   /// Observers must stop, rather than repeatedly querying an unavailable path.
   var transportFailure: String? = nil
+  // TA 1999026 §11.3.1. Every page must be a consumed, interpreted
+  // observation. A raw reply retained after a failure is never discovery.
+  var singleTransportObservation: Bool {
+    let status = entries.filter { $0.query == .tapeTransportState }
+    return status.count == 1 && status[0].validatedObservation && status[0].response == validatedTransportState
+  }
+  var singleTapeZero: Bool {
+    guard !controlLockedOut, transportFailure == nil else { return false }
+    var types = Set<UInt8>(), done = false, page: UInt8 = 0
+    for entry in entries {
+      guard case .subunitInfo(let index) = entry.query else { continue }
+      guard !done, entry.validatedObservation, index == page, index < 8 else { return false }
+      if page > 0, entry.response == [8] + entry.query.frame.dropFirst() { done = true; continue }
+      guard entry.response.first == 12,
+        let decoded = try? InspectorInterpretation.decode(entry.response, query: entry.query) else { return false }
+      for descriptor in entry.response.dropFirst(4) where descriptor != 255 {
+        guard types.insert(descriptor >> 3).inserted,
+          descriptor >> 3 != 4 || descriptor == 0x20 else { return false }
+      }
+      done = decoded.lastSubunitPage || page == 7
+      page += 1
+    }
+    return done && types.contains(4)
+  }
   var receiptIdentity: String { receiptURL.absoluteString + "#" + (observationID?.uuidString ?? "") }
 }
 

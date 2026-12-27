@@ -578,6 +578,13 @@ kern_return_t ReserveFoundationDeckControl(
         return kIOReturnBusy;
     }
 
+    // A re-probe may have revoked the earlier proof before this owner
+    // acquired the activity gate. No inspector can race this second check.
+    if (!HasFoundationConditionalDeckProof(request, currentDriverInstanceID)) {
+        FoundationPolicy::ReleaseActivity(activityToken);
+        IOLockUnlock(store.lock);
+        return kIOReturnUnsupported;
+    }
     requestID = store.nextRequestID++;
     if (requestID == 0) {
         requestID = store.nextRequestID++;

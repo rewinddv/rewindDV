@@ -6,10 +6,15 @@ import Foundation
 enum TransportCapabilityCatalog {
   static let commands: [DeckCommand] = [.play, .stop, .rewind, .fastForward, .shuttleForward, .shuttleReverse]
   static func inquiry(_ command: DeckCommand) -> [UInt8] { [2] + command.frame.dropFirst() }
-  static func validate(_ data: Data) throws {
+  static func byteCount(slow: Bool) -> Int {
+    32 + 24 * (slow ? DeckCommand.slowForwardModes.count : commands.count)
+  }
+  static func validate(_ data: Data, slow: Bool = false) throws {
+    let commands = slow ? DeckCommand.slowForwardModes : Self.commands
+    let size = byteCount(slow: slow)
     let data = Data(data); let r = WireReader(data: data)
-    guard data.count == 176 else { throw ControlWireError.invalid("Capability catalog size mismatch") }
-    for (i, v) in [UInt32(1),176,6,0x3f,1,128,512,2].enumerated() {
+    guard data.count == size else { throw ControlWireError.invalid("Capability catalog size mismatch") }
+    for (i, v) in [UInt32(slow ? 2 : 1),UInt32(size),UInt32(commands.count),0x3f,1,128,512,2].enumerated() {
       guard try r.integer(i * 4, as: UInt32.self) == v else {
         throw ControlWireError.invalid("Capability catalog safety contract mismatch")
       }
@@ -17,7 +22,7 @@ enum TransportCapabilityCatalog {
     for (i, command) in commands.enumerated() {
       let o = 32 + i * 24
       guard try r.integer(o, as: UInt32.self) == command.rawValue,
-        try r.integer(o+4, as: UInt32.self) == (command.rawValue >= DeckCommand.fastForward.rawValue ? 0x0d : 0x0b),
+        try r.integer(o+4, as: UInt32.self) == (command.requiresProof ? 0x0d : 0x0b),
         try r.integer(o+8, as: UInt32.self) == 4, try r.integer(o+12, as: UInt32.self) == 4,
         Array(data[(o+16)..<(o+20)]) == inquiry(command),
         Array(data[(o+20)..<(o+24)]) == command.frame else {
@@ -119,7 +124,7 @@ struct TransportCapabilityResult: Sendable {
     if decodedSupport != .unknown {
       let expectedClass: UInt32 = decodedSupport == .implemented ? 2 : 3
       let expectedStage: UInt32 = decodedSupport == .implemented ? 0x40 : 0x80
-      guard status == 0, routeState == 1, overflow == 0, count > 0,
+      guard status == 0, routeState == 1, overflow == 0, count > 0, !command.isSlow || count == 1,
         try r.integer(72, as: UInt64.self) != 0,
         stages & 0x3f == 0x3f, stages & 0xc0 == expectedStage, classification == expectedClass,
         try r.integer(88, as: UInt64.self) >= r.integer(80, as: UInt64.self),
@@ -129,7 +134,7 @@ struct TransportCapabilityResult: Sendable {
       }
     }
     let permits = authorization == 2
-    let requiresProof = command == .fastForward || command == .shuttleForward || command == .shuttleReverse
+    let requiresProof = command.requiresProof
     guard !permits || (requiresProof && decodedSupport == .implemented && stages & 0x100 != 0),
       (stages & 0x100 != 0) == permits,
       !requiresProof || authorization != 1 else {
@@ -156,7 +161,7 @@ struct TransportCapabilityReport: Sendable {
   let completion: String
   let lockedOut: Bool
   func permits(_ command: DeckCommand, on current: FoundationRoute?) -> Bool {
-    guard command == .fastForward || command == .shuttleForward || command == .shuttleReverse else {
+    guard command.requiresProof else {
       return false
     }
     return !lockedOut && current == route && entries.contains {

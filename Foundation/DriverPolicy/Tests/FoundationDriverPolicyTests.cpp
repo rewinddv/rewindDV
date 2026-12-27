@@ -438,6 +438,32 @@ int main() {
     proofCandidate.completedTimestampNs = 12;
     proofCandidate.asyncTransportAcceptedTimestampNs = 13;
     assert(Policy::ShouldInstallConditionalDeckAuthorization(proofCandidate));
+    const auto slow = Policy::SlowCapabilityCatalog();
+    assert(slow.version == 2 && slow.size == 200 && slow.entryCount == 7 && slow.flags == 63);
+    for (uint8_t i = 0; i < 7; ++i) {
+        const uint8_t mode = 0x31 + i;
+        const auto cmd = static_cast<Policy::DeckCommand>(mode);
+        const auto& entry = slow.entries[i];
+        assert(entry.command == mode && entry.flags == 13);
+        assert((entry.control == std::array<uint8_t, 4>{0,32,195,mode}));
+        assert((entry.inquiry == std::array<uint8_t, 4>{2,32,195,mode}));
+        assert(!Policy::CanAdmitDeckCommand(cmd, false) && Policy::CanAdmitDeckCommand(cmd, true));
+        assert(Policy::IsExactCatalogFrame(entry.control) && !Policy::IsExactPermittedFrame(entry.control));
+        auto result = proofCandidate;
+        result.command = mode;
+        result.request = entry.inquiry;
+        result.responseEvents[0].bytes[2] = 195;
+        result.responseEvents[0].bytes[3] = mode;
+        assert(Policy::ShouldInstallConditionalDeckAuthorization(result));
+        result.responseEventCount = 2;
+        result.responseEvents[1] = result.responseEvents[0];
+        assert(!Policy::ShouldInstallConditionalDeckAuthorization(result));
+        result.responseEventCount = 1;
+        result.responseEvents[0].bytes[3] ^= 1;
+        assert(!Policy::ShouldInstallConditionalDeckAuthorization(result));
+    }
+    assert(!Policy::IsCatalogDeckCommand(static_cast<Policy::DeckCommand>(0x30)));
+    assert(!Policy::IsCatalogDeckCommand(static_cast<Policy::DeckCommand>(0x38)));
     auto shuttleProof = proofCandidate;
     shuttleProof.command = static_cast<uint32_t>(Policy::DeckCommand::kShuttleForward);
     shuttleProof.request = Policy::TransportCapabilityInquiryFrame(

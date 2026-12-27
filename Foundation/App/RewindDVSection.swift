@@ -79,6 +79,9 @@ struct ArchiveDisclosure<Content: View>: View {
         .accessibilityValue(expanded ? "Expanded" : "Collapsed")
         .accessibilityHint("Expand or collapse this section independently")
         .accessibilityIdentifier("archive-section-" + title)
+        #if REWINDDV_OFFLINE_REGRESSION
+        .offlineHitRegion("archive-section-" + title)
+        #endif
       VStack(alignment: .leading, spacing: 10) { content }
         .accessibilityElement(children: .contain)
         .frame(height: expanded ? nil : 0, alignment: .top)
@@ -104,3 +107,18 @@ struct ArchiveSection<Content: View>: View {
       }.accessibilityElement(children: .contain)
   }
 }
+
+#if REWINDDV_OFFLINE_REGRESSION
+// Host-local geometry only. The native test routes real AppKit mouse
+// events to the window without depending on global accessibility access.
+@MainActor enum OfflineHitRegions {
+  static var frames = [String:CGRect]()
+}
+extension View {
+  func offlineHitRegion(_ id:String) -> some View {
+    onGeometryChange(for:CGRect.self, of:{ $0.frame(in:.named("offline-host")) }) { frame in
+      OfflineHitRegions.frames[id] = frame
+    }
+  }
+}
+#endif

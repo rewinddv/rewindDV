@@ -37,7 +37,16 @@ final class RewindDVModel: ObservableObject {
   @Published var monitorSource: MonitorSource = .deck
   @Published var status = CaptureStatus()
   @Published var driverSnapshot: DriverSnapshot?
-  @Published var selectedDeckID: UInt64?
+  @Published var selectedDeckID: UInt64? {
+    didSet { if oldValue != selectedDeckID { slowReport = nil; slowInventory = nil } }
+  }
+  @Published var slowReport: TransportCapabilityReport?
+  @Published var slowInventory: DeviceInspectionReport?
+  @Published var slowInquiryID: UUID?
+  @Published var slowMessage = ""
+  @Published var slowCancelled = false
+  @Published var slowHistory = SlowHistory.load()
+  let speedReview = SpeedReviewModel()
   @Published var isBusy = false
   @Published private(set) var wholeTapeActive = false
   @Published var controlLockedOut = false
@@ -320,6 +329,56 @@ final class RewindDVModel: ObservableObject {
   var fastForwardAvailable: Bool {
     capabilityReport?.permitsFastForward(on: selectedRoute) == true
   }
+  func previousSupport(_ command:DeckCommand) -> String {
+    guard let row = slowHistory.inventories.last(where:{ $0.guid == selectedDeckID }),
+      let n = DeckCommand.slowForwardModes.firstIndex(of:command), row.support.indices.contains(n) else { return "Not run" }
+    return "Historical · " + row.support[n]
+  }
+
+  func permitsSlow(_ trial: SlowTrial) -> Bool {
+    !controlLockedOut && selectedRoute == trial.route && slowInventory?.route == trial.route &&
+      slowInventory?.singleTapeZero == true && slowReport?.permits(trial.command,on:trial.route) == true
+  }
+
+  @discardableResult func checkSlow() -> UUID? {
+    guard !navigationLocked, !refreshInFlight, !RewindDVRuntimeOptions.hardwareDisabled,
+      let deck = selectedDeck, let route = selectedRoute,
+      let inventory = slowInventory, inventory.route == route, inventory.singleTapeZero else {
+      slowMessage = "Read device information while idle. A single tape subunit 0 must be established on this connection."
+      return nil
+    }
+    let id = UUID()
+    slowInquiryID = id; isBusy = true; slowReport = nil; slowCancelled = false
+    slowMessage = "Checking seven slow-forward modes. No tape motion."
+    Task {
+      defer { slowInquiryID = nil; isBusy = false }
+      await pauseExternalTransportObservation()
+      do {
+        let result = try await bridge.probeTransportCapabilities(deck,slowInventory:inventory) { [weak self] in
+          await MainActor.run { self?.slowCancelled != false || self?.selectedRoute != route }
+        }
+        if result.lockedOut { controlLockedOut = true }
+        slowHistory.record(result); slowHistory.save()
+        guard selectedRoute == route, !slowCancelled else {
+          slowMessage = "Inquiry cancelled or connection changed. Check again while stopped."; return
+        }
+        slowReport = result; slowMessage = result.completion
+      } catch {
+        if case DriverBridgeError.permanentSessionLockout = error { controlLockedOut = true }
+        slowMessage = error.localizedDescription
+      }
+    }
+    return id
+  }
+
+  func recordSlow(_ trial:SlowTrial, observation:DVSpeedAnalysis.Observation?, note:String) {
+    slowHistory.trials.append(.init(guid:trial.route.guid,context:trial.context,mode:trial.command.rawValue,
+      date:Date(),sample:observation,note:note))
+    slowHistory.save()
+    slowMessage = note
+    slowReport = nil // A subsequent trial requires a new explicit batch.
+  }
+
   func probeCapabilities() {
     guard !navigationLocked, let deck = selectedDeck else { return }
     isBusy = true
@@ -346,6 +405,7 @@ final class RewindDVModel: ObservableObject {
         await pauseExternalTransportObservation()
         let report = try await bridge.inspectDevice(deck, tapeStateOnly: tapeStateOnly)
         inspectionReport = report
+        if !tapeStateOnly { slowInventory = report; slowReport = nil }
         if report.controlLockedOut { controlLockedOut = true }
       } catch { inspectionError = error.localizedDescription }
     }
@@ -382,7 +442,7 @@ final class RewindDVModel: ObservableObject {
         status.intake = .disabled
         if selectedDeckID != nextDeckID { selectedDeckID = nextDeckID }
         if previousRoute != selectedRoute {
-          inspectionReport = nil; capabilityReport = nil
+          inspectionReport = nil; capabilityReport = nil; slowReport = nil; slowInventory = nil
           inspectionError = nil; capabilityError = nil
         }
         handshakeGate.observe(selectedRoute)
@@ -403,7 +463,7 @@ final class RewindDVModel: ObservableObject {
         driverSnapshot = nil
         selectedDeckID = nil
         handshakeGate.observe(nil)
-        inspectionReport = nil; capabilityReport = nil
+        inspectionReport = nil; capabilityReport = nil; slowReport = nil; slowInventory = nil
         status.driver = .unavailable
         status.deck = .unknown
         status.intake = .disabled
@@ -434,7 +494,7 @@ final class RewindDVModel: ObservableObject {
         return
       }
       guard try await handshakeRouteStillCurrent(route) else { return }
-      inspectionReport = inventory
+      inspectionReport = inventory; slowInventory = inventory
       handshakeFeedback = "Checking transport capabilities…"
       let capabilities = try await bridge.probeTransportCapabilities(deck)
       if capabilities.lockedOut {
@@ -463,7 +523,7 @@ final class RewindDVModel: ObservableObject {
     let current = fresh.routes.first { $0.guid == selectedDeckID }
     handshakeGate.observe(current)
     guard handshakeGate.accepts(route, selected: current) else {
-      inspectionReport = nil; capabilityReport = nil
+      inspectionReport = nil; capabilityReport = nil; slowReport = nil; slowInventory = nil
       handshakeFeedback = "Connection changed during discovery; stale results were discarded."
       return false
     }
@@ -476,13 +536,14 @@ final class RewindDVModel: ObservableObject {
     // An accepted PLAY creates a continuing STOP obligation, not an uncertain
     // transaction. Explicit picture search may change that motion; uncertainty
     // remains a lockout and never gains authority through the preview's state.
+    guard !command.isSlow else { return }
     let deliberateMonitorCommand = duringLiveMonitoring &&
       controlReport?.disposition == .protocolAcceptedMotionUnverified &&
       (command == .play || command == .shuttleForward || command == .shuttleReverse)
     guard monitorSource == .deck, !isBusy, !wholeTapeActive, !controlLockedOut, let deck = selectedDeck,
       !requiresSupervisedStop || command == .stop || deliberateMonitorCommand
     else { return }
-    if command == .fastForward || command == .shuttleForward || command == .shuttleReverse {
+    if command.requiresProof {
       guard capabilityReport?.permits(command, on: selectedRoute) == true else { return }
     }
     isBusy = true
@@ -786,10 +847,11 @@ struct RewindDVApp: App {
               installer: installer,
               playback: playback, live: live, wholeTape: wholeTape, rangeReview: rangeReview, surgery: surgery)
           case .archives:
-            ArchivesPage(model: model, tapeMap: tapeMap, recovery: recoveryPlanner, multiPass: multiPass,
+            ArchivesPage(model: model, speed:model.speedReview, tapeMap: tapeMap, recovery: recoveryPlanner, multiPass: multiPass, surgery:surgery,
               forensicPrefix: forensicPrefix, live: live, wholeTape: wholeTape, interactionLocked: interactionLocked)
           case .inspector:
-            DeviceInspectorView(model: model, live: live, activationInFlight: installer.isInFlight)
+            DeviceInspectorView(model: model, live: live, wholeTape: wholeTape, activationInFlight: installer.isInFlight,
+              offlineBusy:tapeMap.busy || surgery.busy || recoveryPlanner.busy || multiPass.busy || forensicPrefix.busy)
           case .diagnostics:
             DiagnosticsPage(model: model, installer: installer,
               live: live,
@@ -815,7 +877,10 @@ struct RewindDVApp: App {
         isPresented: $showActivationConfirmation,
         titleVisibility: .visible
       ) {
-        Button("Request activation") { installer.submitActivation() }
+        Button("Request activation") {
+          guard !model.navigationLocked, !live.active, !live.busy, !wholeTape.active, !installer.isInFlight else { return }
+          installer.submitActivation()
+        }
         Button("Cancel", role: .cancel) {}
       } message: {
         Text(
@@ -882,10 +947,11 @@ struct RewindDVApp: App {
         Task { await model.pauseExternalTransportObservation() }
       }
       .onChange(of: live.active || live.busy, initial: true) { _, receiving in
-        if receiving { multiPass.cancel(); forensicPrefix.cancel() }
+        if receiving { model.speedReview.cancel(); multiPass.cancel(); forensicPrefix.cancel() }
         WholeTapeAppDelegate.receiveActive = receiving
         if receiving { tapeMap.cancel() }
-        if !receiving, let verified = live.verification, verified.integritySHA256Verified,
+        if !receiving, !(wholeTape.active && wholeTape.supervisedPass && tapeMap.receipt != nil),
+          let verified = live.verification, verified.integritySHA256Verified,
           verified.nativeDVRereadVerified, let name = verified.captureFile, let flight = live.flightURL {
           let source = flight.appendingPathComponent(name)
           if mappedCapture != source, !tapeMap.busy {
@@ -1057,9 +1123,11 @@ private struct AcknowledgmentsCommand: View {
 
 private struct ArchivesPage: View {
   @ObservedObject var model: RewindDVModel
+  @ObservedObject var speed: SpeedReviewModel
   @ObservedObject var tapeMap: TapeEvidenceMapModel
   @ObservedObject var recovery: GentleRecoveryModel
   @ObservedObject var multiPass: MultiPassModel
+  @ObservedObject var surgery: SurgeryModel
   @ObservedObject var forensicPrefix: ForensicPrefixModel
   @ObservedObject var live: LiveMonitorModel
   @ObservedObject var wholeTape: WholeTapeCaptureModel
@@ -1078,16 +1146,20 @@ private struct ArchivesPage: View {
         }
 
         ForensicPrefixView(model: forensicPrefix,
-          available: !interactionLocked && !multiPass.busy && !tapeMap.busy && !live.active && !live.busy)
+          available: !interactionLocked && !speed.busy && !multiPass.busy && !tapeMap.busy && !live.active && !live.busy)
 
-        TapeEvidenceMapView(map: tapeMap).disabled(interactionLocked || multiPass.busy || forensicPrefix.busy)
+        TapeEvidenceMapView(map: tapeMap).disabled(interactionLocked || speed.busy || multiPass.busy || forensicPrefix.busy)
 
-        MultiPassView(model: multiPass, map: tapeMap).disabled(interactionLocked || tapeMap.busy || forensicPrefix.busy || live.active || live.busy)
+        MultiPassView(model: multiPass, map: tapeMap).disabled(interactionLocked || speed.busy || tapeMap.busy || forensicPrefix.busy || live.active || live.busy)
 
+        SpeedReviewView(review:model.speedReview,model:model,map:tapeMap,surgery:surgery)
+          .disabled(interactionLocked || tapeMap.busy || multiPass.busy || forensicPrefix.busy || live.active || live.busy)
         GentleRecoveryView(recovery: recovery, map: tapeMap,
           executionAvailable: !interactionLocked && !multiPass.busy && tapeMap.canExportReports && !live.lockedOut && model.selectedRoute != nil,
-          start: startRecovery)
-          .disabled(interactionLocked || multiPass.busy || forensicPrefix.busy)
+          start: startRecovery, surgeryRange: appliedRange,
+          slowOptions: slowTrials.mapValues { "\($0.command.title) · \($0.context) · \($0.seconds)s" },
+          comparedReread: normalComparison?.received.snapshot.sourceSHA256)
+          .disabled(interactionLocked || speed.busy || multiPass.busy || forensicPrefix.busy)
           .onAppear { recovery.refresh() }
 
         DVPackMetadataView(archiveModel: model, interactionLocked: interactionLocked)
@@ -1127,14 +1199,57 @@ private struct ArchivesPage: View {
     .background(Color(nsColor: .windowBackgroundColor))
     .accessibilityIdentifier("archives-page")
   }
+  private var appliedRange: Range<Int>? {
+    guard !surgery.busy, !surgery.hasUnappliedTimes, surgery.first < surgery.end,
+      let hash = surgery.clip?.sha256, hash == tapeMap.receipt?.sourceSnapshot.sourceSHA256 else { return nil }
+    return surgery.first..<surgery.end
+  }
+
+  private var normalComparison: DVSpeedAnalysis.Report? {
+    guard !speed.busy, let r = speed.report, r.refusal == nil, r.reference.snapshot == tapeMap.receipt?.sourceSnapshot,
+      tapeMap.receipt?.acquisitionReport != .verificationReportObservesKnownDefects,
+      tapeMap.receipt?.acquisitionReport != .unknownUnacknowledgedOrLegacyReport else { return nil }
+    return r
+  }
+
+  private var slowTrials: [String:SlowTrial] {
+    guard let r = normalComparison, let route = model.selectedRoute, let plan = recovery.snapshot?.plan,
+      let system = plan.source.recordingEpochs.first?.system.rawValue else { return [:] }
+    var eligible = [String:SlowTrial]()
+    for mode in DeckCommand.slowForwardModes {
+      guard let trial = SlowTrial(mode,route:route,seconds:min(30,plan.budget.passSeconds-9),context:r.context.rawValue),
+        model.permitsSlow(trial), model.slowHistory.repeatable(trial,system:system) else { continue }
+      eligible[String(mode.rawValue)] = trial
+    }
+    return eligible
+  }
+
   private func startRecovery(_ journal: DVGentleRecoveryJournal, target: String, positioningSeconds: Int) {
     guard !interactionLocked, !tapeMap.busy, !live.lockedOut,
       let deck = model.selectedDeck, let route = model.selectedRoute,
       journal.plan.source == tapeMap.receipt?.sourceSnapshot,
       journal.plan.mapSHA256 == tapeMap.reader?.binding.mapReceiptSHA256 else { return }
     let alert = NSAlert()
+    let approvalID = speed.id, selection = recovery.selectedSlow
+    let trial = slowTrials[selection]
+    var sequence = "\(journal.plan.budget.passSeconds)s forward PLAY"
+    if !recovery.selectedSlow.isEmpty {
+      guard let trial, let comparison = normalComparison,
+        let region = journal.plan.targets.first(where:{ $0.id == target }),
+        recovery.snapshot?.attempts.contains(where:{
+          $0.verifiedNormal(for:target) && $0.result?.nativeDVSHA256 == comparison.received.snapshot.sourceSHA256
+        }) == true,
+        comparison.timeline.contains(where:{ row in
+          guard let n = row.source, row.basis == "unique compressed picture only" else { return false }
+          return n >= region.first && n < region.endExclusive
+        }) else {
+        alert.messageText = "Compare a verified normal reread overlapping this target first."
+        alert.runModal(); return
+      }
+      sequence = "Confirm write-protected \(trial.context). Normal lead-in, \(trial.command.title) for \(trial.seconds)s, normal lead-out (\(trial.seconds+9)s combined limit)"
+    }
     alert.messageText = "Approve one supervised recovery pass"
-    alert.informativeText = "Tape: \(journal.plan.tapeLabel)\nTarget: \(target) (file-frame reference only)\n\(journal.plan.budget.passSeconds)s forward PLAY, then one STOP request. \(journal.plan.budget.stopAllowanceSeconds)s stopping allowance.\n\nStay at the deck with physical STOP available. There is no automatic rewind, seek or retry. Missing DV/timecode never disarms receive. New footage is saved separately."
+    alert.informativeText = "Tape: \(journal.plan.tapeLabel)\nTarget: \(target) (file-frame reference only)\n\(sequence), then one STOP request. \(journal.plan.budget.stopAllowanceSeconds)s stopping allowance.\n\nStay at the deck with physical STOP available. There is no automatic rewind, seek or retry. Missing DV/timecode never disarms receive. New footage is saved separately."
     alert.addButton(withTitle: "Approve one pass"); alert.addButton(withTitle: "Cancel")
     guard alert.runModal() == .alertFirstButtonReturn else { return }
     let panel = NSOpenPanel(); panel.canChooseFiles = false; panel.canChooseDirectories = true
@@ -1155,9 +1270,18 @@ private struct ArchivesPage: View {
         try await tapeMap.validateRecoveryTarget(region, plan: journal.plan)
         guard model.selectedDeck?.id == deck.id, model.selectedRoute == route,
           !interactionLocked, !live.lockedOut else { return }
-        model.monitorSource = .deck; model.page = .capture
+        guard !speed.busy, speed.id == approvalID, recovery.journal === journal, recovery.selectedSlow == selection,
+          !recovery.busy, !multiPass.busy, !forensicPrefix.busy, !model.navigationLocked,
+          journal.plan.source == tapeMap.receipt?.sourceSnapshot,
+          journal.plan.mapSHA256 == tapeMap.reader?.binding.mapReceiptSHA256,
+          trial.map({ slowTrials[String($0.command.rawValue)]?.context == $0.context && model.permitsSlow($0) }) ?? true else { return }
         wholeTape.start(model: model, live: live, destination: destination,
-          recovery: .init(journal: journal, target: target, positioningSeconds: positioningSeconds, confirmedTapeAndPosition: true))
+          recovery: .init(journal: journal, target: target, positioningSeconds: positioningSeconds, confirmedTapeAndPosition: true),
+          trial: trial)
+        if wholeTape.active {
+          recovery.selectedSlow = ""
+          model.monitorSource = .deck; model.page = .capture
+        }
       } catch {
         let warning = NSAlert(); warning.messageText = "Recovery not started"
         warning.informativeText = error.localizedDescription + " No tape command was issued."

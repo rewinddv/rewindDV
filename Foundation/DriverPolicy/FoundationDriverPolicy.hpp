@@ -49,6 +49,13 @@ enum class DeckCommand : uint32_t {
     kFastForward = 4,
     kShuttleForward = 5,
     kShuttleReverse = 6,
+    kSlowestForward = 0x31,
+    kSlowForward6 = 0x32,
+    kSlowForward5 = 0x33,
+    kSlowForward4 = 0x34,
+    kSlowForward3 = 0x35,
+    kSlowForward2 = 0x36,
+    kSlowForward1 = 0x37,
 };
 
 enum TransportCapabilityCatalogFlag : uint32_t {
@@ -281,18 +288,30 @@ struct TransportCapabilityCatalogEntryWire final {
 
 static_assert(sizeof(TransportCapabilityCatalogEntryWire) == 24);
 
-struct TransportCapabilityCatalogWire final {
-    uint32_t version{kWireVersion};
-    uint32_t size{sizeof(TransportCapabilityCatalogWire)};
-    uint32_t entryCount{6};
+// Selector 75 without input remains byte-identical to v1. Scalar version
+// 2 requests a separate catalog for explicit slow-forward inquiries only.
+inline constexpr size_t kSlowCommandCount = 7;
+constexpr bool IsSlowForward(DeckCommand c) noexcept {
+    return c >= DeckCommand::kSlowestForward && c <= DeckCommand::kSlowForward1;
+}
+
+template <size_t N, uint32_t Version>
+struct CapabilityCatalog final {
+    uint32_t version{Version};
+    uint32_t size{sizeof(CapabilityCatalog)};
+    uint32_t entryCount{N};
     uint32_t flags{0};
     uint32_t maximumConcurrentProbes{1};
     uint32_t maximumRetainedResults{128};
     uint32_t maximumResponseBytes{512};
     uint32_t maximumResponseEvents{kMaximumCapabilityResponseEvents};
-    std::array<TransportCapabilityCatalogEntryWire, 6> entries{};
+    std::array<TransportCapabilityCatalogEntryWire, N> entries{};
 } __attribute__((packed));
 
+using TransportCapabilityCatalogWire = CapabilityCatalog<6, kWireVersion>;
+using SlowCapabilityCatalogWire = CapabilityCatalog<kSlowCommandCount, 2>;
+static_assert(sizeof(SlowCapabilityCatalogWire) == 200);
+[[nodiscard]] SlowCapabilityCatalogWire SlowCapabilityCatalog() noexcept;
 static_assert(sizeof(TransportCapabilityCatalogWire) == 176);
 
 struct TransportCapabilityProbeRequestWire final {

@@ -332,13 +332,19 @@ kern_return_t HandleGetInspectorCapabilities(IOUserClientMethodArguments* argume
 }
 
 kern_return_t HandleGetTransportCapabilityCatalog(IOUserClientMethodArguments* arguments) {
-    if (!arguments || arguments->scalarInputCount != 0 || arguments->structureInput ||
-        arguments->structureInputDescriptor) {
+    if (!arguments || arguments->structureInput || arguments->structureInputDescriptor ||
+        arguments->scalarInputCount > 1 ||
+        (arguments->scalarInputCount == 1 && (!arguments->scalarInput || arguments->scalarInput[0] != 2))) {
         return kIOReturnBadArgument;
     }
-    const auto catalog =
-        RewindDV::Foundation::DriverPolicy::TransportCapabilityCatalog();
-    OSData* data = OSData::withBytes(&catalog, sizeof(catalog));
+    OSData* data = nullptr;
+    if (arguments->scalarInputCount == 1) {
+        const auto slow = RewindDV::Foundation::DriverPolicy::SlowCapabilityCatalog();
+        data = OSData::withBytes(&slow, sizeof(slow));
+    } else {
+        const auto catalog = RewindDV::Foundation::DriverPolicy::TransportCapabilityCatalog();
+        data = OSData::withBytes(&catalog, sizeof(catalog));
+    }
     if (!data) {
         return kIOReturnNoMemory;
     }

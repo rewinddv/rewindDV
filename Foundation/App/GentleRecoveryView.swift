@@ -6,11 +6,12 @@ import SwiftUI
   @Published private(set) var snapshot: DVGentleRecovery.Snapshot?
   @Published private(set) var busy = false
   @Published private(set) var message = "No recovery plan open. Budgets belong to the physical tape you identify, not to a deck or filename."
+  @Published var selectedSlow = ""
   private(set) var journal: DVGentleRecoveryJournal?
   private var access: URL?
   func open(directory: URL, plan: DVGentleRecovery.Plan?, source: DVReviewedRangeExporter.Snapshot, mapSHA: String, accessRoot: URL) {
     guard !busy else { return }
-    busy = true; journal = nil; snapshot = nil
+    busy = true; selectedSlow = ""; journal = nil; snapshot = nil
     if let access { access.stopAccessingSecurityScopedResource() }; access = nil
     let granted = accessRoot.startAccessingSecurityScopedResource()
     Task {
@@ -57,6 +58,9 @@ struct GentleRecoveryView: View {
   @ObservedObject var map: TapeEvidenceMapModel
   let executionAvailable: Bool
   let start: (DVGentleRecoveryJournal, String, Int) -> Void
+  var surgeryRange: Range<Int>? = nil
+  var slowOptions: [String:String] = [:]
+  var comparedReread: String? = nil
   @State private var tape = ""
   @State private var first = "0"
   @State private var end = "1"
@@ -87,6 +91,11 @@ struct GentleRecoveryView: View {
                 first = String(frame > 150 ? frame - 150 : 0); end = String(min(count, frame + 151))
               }
             }.disabled(map.selection == nil)
+          }
+          if let range = surgeryRange {
+            Button("Use applied Surgery range") {
+              first = String(range.lowerBound); end = String(range.upperBound)
+            }
           }
           Text("File-frame ranges are review targets, NOT physical tape positions. Preview the area and position the tape yourself before starting.").font(.caption).foregroundStyle(.orange)
           HStack {
@@ -123,7 +132,20 @@ struct GentleRecoveryView: View {
             ForEach(snapshot.plan.targets) { target in
               Text("Frames \(target.first)..<\(target.endExclusive) — \(target.reason)").tag(target.id)
             }
-          }.onChange(of: selectedTarget) { _, _ in clearConfirmations() }
+          }.onChange(of: selectedTarget) { _, _ in recovery.selectedSlow = ""; clearConfirmations() }
+          let compared = snapshot.attempts.contains {
+            $0.verifiedNormal(for:selectedTarget) && $0.result?.nativeDVSHA256 == comparedReread
+          }
+          Picker("Supervised pass",selection:$recovery.selectedSlow) {
+            Text("Normal forward").tag("")
+            if compared {
+              ForEach(slowOptions.keys.sorted(),id:\.self) { key in Text(slowOptions[key] ?? key).tag(key) }
+            }
+          }.onChange(of:recovery.selectedSlow) { _,_ in clearConfirmations() }
+          Text("Slow rereads need a verified normal attempt compared with this map, a fresh support check, two consistent timed trials and at least 19 seconds of PLAY allowance. Manually cue before the target. Check overlap by picture after each pass.").font(.caption)
+          if !recovery.selectedSlow.isEmpty {
+            Text("Confirm the selected tape format and write protection before approval. A slow reread may cover only part of this range.").foregroundStyle(.orange)
+          }
           Button("Inspect target in original tape map") {
             if let target = snapshot.plan.targets.first(where: { $0.id == selectedTarget }) { map.jump(to: target.first) }
           }.disabled(selectedTarget.isEmpty || map.busy || snapshot.plan.source != map.receipt?.sourceSnapshot)
@@ -142,7 +164,7 @@ struct GentleRecoveryView: View {
           }
           .buttonStyle(.borderedProminent)
           .accessibilityIdentifier("recovery-approve-one-pass")
-          .disabled(!executionAvailable || recovery.busy || !sameTape || !positioned || !attend ||
+          .disabled(!executionAvailable || (!recovery.selectedSlow.isEmpty && (!compared || slowOptions[recovery.selectedSlow] == nil)) || recovery.busy || !sameTape || !positioned || !attend ||
             snapshot.plan.source != map.receipt?.sourceSnapshot || snapshot.plan.mapSHA256 != map.reader?.binding.mapReceiptSHA256 ||
             snapshot.refusal(target: selectedTarget, positioningSeconds: positioningSeconds) != nil)
           if snapshot.unresolved != nil {
@@ -154,6 +176,7 @@ struct GentleRecoveryView: View {
             ForEach(snapshot.attempts) { attempt in
               VStack(alignment: .leading, spacing: 3) {
                 ArchiveHeading("\(attempt.target) · \(attempt.phase.rawValue) · \(attempt.chargedSeconds)s charged")
+                Text(attempt.slowOperand.map { String(format:"Slow request 0x%02X",$0) } ?? "Normal pass")
                 Text("\(attempt.id) · route \(attempt.route)").font(.caption.monospaced()).textSelection(.enabled)
                 if let result = attempt.result {
                   Text("\(result.outcome) · \(result.completeFrames) frames; alignment/improvement unproved").font(.caption)

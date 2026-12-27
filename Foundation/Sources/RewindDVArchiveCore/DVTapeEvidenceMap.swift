@@ -455,12 +455,12 @@ public enum DVTapeEvidenceMapExporter {
     }
   }
 
-  private struct BoundVerification {
+  struct BoundVerification {
     let verification: DVIngestVerification
     let provenance: ArchiveReportProvenance
   }
 
-  private static func readVerification(
+  static func readVerification(
     _ url: URL,
     snapshot: DVReviewedRangeExporter.Snapshot
   ) throws -> BoundVerification {

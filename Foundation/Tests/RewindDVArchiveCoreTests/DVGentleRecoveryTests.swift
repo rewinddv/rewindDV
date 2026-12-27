@@ -237,3 +237,24 @@ private func finishRecovery(_ journal: DVGentleRecoveryJournal, _ id: UUID, seco
   #expect(!job.entries.contains { [.rewindIntent, .inferredStart, .inferredEnd].contains($0.event) })
   #expect(throws: Error.self) { try job.record(entry(.playIntent)) }
 }
+
+@Test func speedRereadRequiresVerifiedNormalAttempt() async throws {
+  try await recoveryFolder { directory in
+    let journal = try makeRecovery(directory)
+    let start = Date().addingTimeInterval(-200)
+    func attempt(_ operand:UInt8) async throws -> DVGentleRecovery.Attempt {
+      try await journal.reserve(target:recoveryTarget.id,route:"new",positioningSeconds:0,
+        confirmedTapeAndPosition:true,slowOperand:operand)
+    }
+    await #expect(throws:Error.self) { try await attempt(49) }
+    let normal = try await reserveRecovery(journal,now:start)
+    try await journal.recordPlayIntent(normal.id,route:normal.route)
+    try await journal.finish(normal.id,result:.init(outcome:"capture_incomplete_or_not_started",
+      observedSeconds:5,nativeDVSHA256:recoveryMapHash,completeFrames:100,note:"synthetic"),
+      physicalStopConfirmed:true,now:start.addingTimeInterval(6))
+    await #expect(throws:Error.self) { try await attempt(55) }
+    await #expect(throws:Error.self) { try await attempt(56) }
+    let snap = try await journal.snapshot()
+    #expect(snap.attempts.count == 1)
+  }
+}

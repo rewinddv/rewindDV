@@ -44,6 +44,7 @@ struct LiveReceiveBatch: Sendable {
   @Published private(set) var mediaFormats = ReceiveMediaFormatEvidence()
   @Published private(set) var knownDroppedPackets: UInt64 = 0
   @Published private(set) var oversizedPackets: UInt64 = 0
+  private(set) var frameSampleUptime: UInt64 = 0
   @Published private(set) var completeFrames: UInt64 = 0
   @Published private(set) var incompleteFrames: UInt64 = 0
   @Published private(set) var continuityBreaks: UInt64 = 0
@@ -226,7 +227,7 @@ struct LiveReceiveBatch: Sendable {
     waitingForAdmission = true
     detail = beforeAdmission == nil ? "Preparing receive admission…" : "Waiting for the current device query to finish…"
     ingestDetail = detail
-    packetsSeen = 0; knownDroppedPackets = 0; oversizedPackets = 0; completeFrames = 0
+    packetsSeen = 0; knownDroppedPackets = 0; oversizedPackets = 0; completeFrames = 0; frameSampleUptime = 0
     mediaFormats = ReceiveMediaFormatEvidence()
     incompleteFrames = 0; continuityBreaks = 0; rejectedPackets = 0; deliverySkips = 0
     task = Task {
@@ -304,6 +305,7 @@ struct LiveReceiveBatch: Sendable {
             detail = "\(state) · status \(String(format: "0x%08X", UInt32(bitPattern: batch.status.lastStatus))) · \(batch.assembledFrames) complete frames · known dropped packets \(batch.status.dropped) (includes \(batch.status.oversized) oversized) · rejected packets \(batch.rejectedPackets). Hardware continuity unknown."
             packetsSeen = batch.status.packetsSeen; knownDroppedPackets = batch.status.dropped
             oversizedPackets = batch.status.oversized; completeFrames = batch.assembledFrames
+            frameSampleUptime = DispatchTime.now().uptimeNanoseconds
             incompleteFrames = batch.incompleteFrames; continuityBreaks = batch.discontinuities
             rejectedPackets = batch.rejectedPackets; deliverySkips = receiver.skippedDeliveryFrames
             mediaFormats = await bridge.receivedMediaFormats()

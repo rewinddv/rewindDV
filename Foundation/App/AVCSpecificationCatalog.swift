@@ -167,6 +167,8 @@ enum AVCTapeStatusDecoder {
     case (0xc4, 0x45): return "High-speed rewind"
     case (0xc4, 0x65): return "Rewind"
     case (0xc4, 0x75): return "Fast forward"
+    case (0xc3, 0x31): return "Slow forward · rate unspecified"
+    case (0xc3, 0x32...0x37): return "Slow forward \(0x38 - bytes[3]) · rate unmeasured"
     case (0xc3, 0x75): return "Forward playback"
     case (0xc3, 0x65): return "Reverse playback"
     case (0xc3, 0x7d): return "Forward playback paused"

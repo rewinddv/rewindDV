@@ -5,7 +5,9 @@ import AppKit
 struct DeviceInspectorView: View {
   @ObservedObject var model: RewindDVModel
   @ObservedObject var live: LiveMonitorModel
+  @ObservedObject var wholeTape: WholeTapeCaptureModel
   let activationInFlight: Bool
+  var offlineBusy = false
   @State private var stoppedConfirmed = false
   private var blocked: Bool {
     model.navigationLocked || activationInFlight || live.active || live.busy
@@ -41,6 +43,8 @@ struct DeviceInspectorView: View {
           }.frame(maxWidth: .infinity, alignment: .leading).padding(8)
         }
         if let error = model.inspectionError { Text(error).foregroundStyle(.orange).textSelection(.enabled) }
+        SlowInspector(model:model,live:live,job:wholeTape,blocked:blocked || live.lockedOut || offlineBusy || model.speedReview.busy,stopped:$stoppedConfirmed)
+          .onChange(of:model.selectedRoute) { _,_ in stoppedConfirmed = false }
         ArchiveSection("Safe transport capability catalog") {
           VStack(alignment: .leading, spacing: 12) {
             Text("Six exact SPECIFIC INQUIRY commands: Play, Stop, Rewind, Fast-forward and forward/reverse picture search. No tape motion, power changes or opcode scanning.")

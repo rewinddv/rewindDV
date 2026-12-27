@@ -111,7 +111,7 @@ discovery is not gated; its pending FCP traffic causes the inspector's
 non-queuing submission to terminate busy without reaching the bus.
 
 The transport-capability catalog is additive and leaves selector 64's 24-byte
-reply unchanged (`permittedDeckCommands == 0x7`). Selector 75 returns a fixed
+reply unchanged (`permittedDeckCommands == 0x7`). Selector 75 with no input returns a fixed
 176-byte catalog containing exactly PLAY, STOP, REWIND, FAST FORWARD, FORWARD
 PICTURE SEARCH, and REVERSE PICTURE SEARCH; every
 entry contains a driver-owned four-byte Specific Inquiry and corresponding
@@ -285,3 +285,9 @@ command retains its existing bounded deadline and no-replay policy. The three
 Foundation observers only retain evidence; arbitrary observer callbacks that
 cancel or submit work are outside the failed-submission guarantee. Submission
 is not proof of on-wire acknowledgement or physical deck qualification.
+
+### Optional slow-forward catalog
+
+Selector 75 with **no input** remains the six-entry v1 interface above. With exactly one scalar equal to 2 and no structure input it returns the 200-byte v2 slow catalog. Its eight little-endian header words are `2, 200, 7, 0x3f, 1, 128, 512, 2`. Flags describe features. Each 24-byte entry contains four words (command ID, flags 0x0d, inquiry length 4, control length 4) and the two frames. The seven IDs are 0x31 through 0x37. They encode typed modes without a transport-rate lookup. No existing ID, selector, command mask or default probe list changes.
+
+The old six-entry interface cannot provide new mode proof. A version, size, flags, operand, echo, route, timing, count or evidence mismatch leaves the affected mode unavailable. The app additionally requires complete discovery of a single tape subunit zero and an unambiguous completed batch. The driver checks conditional proof again inside the exclusive activity reservation. See [the experimental workflow](../Docs/VariableSpeedRecovery.md) for physical limits.

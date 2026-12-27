@@ -135,6 +135,7 @@ public enum DVMultiPass {
     return hash(bytes)
   }
   static func scan(_ input: Input, progress: @Sendable (UInt64) -> Void) async throws -> Index {
+    try await input.source.requireIndependentPass()
     try await input.source.requireSnapshot(input.binding.source)
     var frames: [FrameIndex] = []
     for page in 0..<input.map.binding.pageCount {

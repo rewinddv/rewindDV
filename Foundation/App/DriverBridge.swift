@@ -756,8 +756,17 @@ actor DriverBridge {
     _ command: DeckCommand,
     selectedDeck: DiscoveredDeck,
     explicitlyArmed: Bool,
-    expectedRoute: FoundationRoute? = nil
+    expectedRoute: FoundationRoute? = nil, slowIntent: SlowIntent? = nil
   ) async throws -> ControlAttemptReport {
+    let expectedEpoch = liveEpoch
+    if command.isSlow || slowIntent != nil {
+      if slowIntent?.permitted == false { throw SlowIntent.RevokedBeforeSubmission() }
+      guard slowIntent != nil, command.isSlow || command == .play,
+        expectedEpoch != nil else { throw DriverBridgeError.operatorArmRequired }
+      guard let expectedRoute, expectedRoute == liveRoute, liveConnection != nil, !liveStopIssued else {
+        throw DriverBridgeError.deckNotFresh
+      }
+    }
     guard explicitlyArmed else { throw DriverBridgeError.operatorArmRequired }
     guard selectedDeck.isOperational else { throw DriverBridgeError.deckNotFresh }
     guard !permanentlyLockedOut else {
@@ -852,6 +861,13 @@ actor DriverBridge {
       throw DriverBridgeError.receiptUnavailable(String(describing: error))
     }
 
+    if let slowIntent {
+      guard slowIntent.permitted else { throw SlowIntent.RevokedBeforeSubmission() }
+      guard liveEpoch == expectedEpoch, liveConnection != nil,
+        !liveMediaFormats.requiresHDVExport, !liveMediaFormats.isMixed,
+        !command.isSlow || liveMediaFormats.dvPayloadRecords > 0,
+        route == liveRoute, !liveStopIssued else { throw DriverBridgeError.deckNotFresh }
+    }
     commandOwner?.stage = "command_submitted"
     let submission = submit(
       connection.connect, request: request, selector: Self.submitSelector)
@@ -990,7 +1006,7 @@ actor DriverBridge {
       }
 
       commandOwner?.stage = "terminal_result_consumed"
-      guard result.accepted else {
+      guard result.accepted, slowIntent == nil || result.unambiguousHistory else {
         return uncertainReport(
           command: command,
           receipt: receipt,
@@ -1281,7 +1297,8 @@ actor DriverBridge {
           disposition: interpretation?.disposition ?? (result.classification == 6
             ? "ACCEPTED is invalid for this STATUS query" : result.classification == 8
             ? "CHANGED is invalid for this STATUS query" : "Response retained; no valid inventory interpretation"),
-          facts: interpretation?.facts ?? [], response: response))
+          facts: interpretation?.facts ?? [], response: response,
+          validatedObservation: interpretation != nil && result.events.count == 1))
         if ![UInt32(3),4,5].contains(result.classification) && !(query == .tapeTransportState && result.classification == 7) {
           completion = "Inventory stopped after an invalid STATUS response. Remaining queries were not sent."
           break
@@ -1335,7 +1352,8 @@ actor DriverBridge {
 
   /// Explicit idle-only closed SPECIFIC INQUIRY catalog. No CONTROL, retries,
   /// receive selectors or generic opcode input. Uncertain completion retains owner.
-  func probeTransportCapabilities(_ deck: DiscoveredDeck) async throws -> TransportCapabilityReport {
+  func probeTransportCapabilities(_ deck: DiscoveredDeck, slowInventory: DeviceInspectionReport? = nil,
+    cancelled: @Sendable () async -> Bool = { false }) async throws -> TransportCapabilityReport {
     guard !permanentlyLockedOut else { throw DriverBridgeError.permanentSessionLockout }
     guard !commandInFlight, !inspectionInFlight, liveConnection == nil else {
       throw DriverBridgeError.commandAlreadyInFlight
@@ -1345,22 +1363,34 @@ actor DriverBridge {
     inspectionOwner = AppOperationObservation(category: "capability_probe")
     defer { inspectionInFlight = false; inspectionOwner = nil }
     let connection = try openExactRequiredBuildConnection()
-    let catalog = try callStructureOutput(connection.connect, selector: 75, maximumBytes: 176)
-    try TransportCapabilityCatalog.validate(catalog)
+    let slowRoute = slowInventory?.route
+    if let slowInventory, !slowInventory.singleTapeZero || slowInventory.deck != deck {
+      throw ControlWireError.invalid("A unique tape subunit 0 was not established by discovery")
+    }
+    let slow = slowRoute != nil
+    let commands = slow ? DeckCommand.slowForwardModes : TransportCapabilityCatalog.commands
+    let size = TransportCapabilityCatalog.byteCount(slow: slow)
+    let catalog = try slow
+      ? callScalarInputStructureOutput(connection.connect, selector: 75, scalarInput: [2], maximumBytes: size)
+      : callStructureOutput(connection.connect, selector: 75, maximumBytes: size)
+    try TransportCapabilityCatalog.validate(catalog, slow: slow)
     let rawRoute = try callScalarInputStructureOutput(connection.connect,
       selector: Self.routeSelector, scalarInput: [deck.guid], maximumBytes: 48)
     let route = try FoundationRoute(data: rawRoute)
     guard route.guid == deck.guid, route.generation == deck.generation, route.node == deck.node else {
       throw DriverBridgeError.deckNotFresh
     }
+    if let slowRoute, slowRoute != route { throw DriverBridgeError.deckNotFresh }
     let flight = try await InspectorFlight.open(capabilityProbe: true)
     var entries: [TransportCapabilityEntry] = []
     let observedAt = Date()
     var pending = false
+    var attempted: DeckCommand?
     var completion = "Probe finished. Reported support is not physical qualification or present-state readiness."
     do {
       try await flight.appendAsync(event: "catalog_validated", query: nil, route: rawRoute, result: catalog)
-      for command in TransportCapabilityCatalog.commands {
+      for command in commands {
+        if slow, await cancelled() { throw CancellationError() }
         try Task.checkCancellation()
         let fresh = try callScalarInputStructureOutput(connection.connect,
           selector: Self.routeSelector, scalarInput: [deck.guid], maximumBytes: 48)
@@ -1372,6 +1402,8 @@ actor DriverBridge {
         try await flight.appendAsync(event: "probe_intent_durable", query: nil, route: rawRoute,
           request: request, hostDeadlineUptimeNanoseconds: deadline, command: command)
         guard DispatchTime.now().uptimeNanoseconds < deadline else { throw ControlWireError.invalid("Deadline before probe submission") }
+        if slow, await cancelled() { throw CancellationError() }
+        attempted = command
         pending = true
         inspectionOwner?.stage = "query_submitted"
         let submission = submit(connection.connect, request: request, selector: 76)
@@ -1407,10 +1439,22 @@ actor DriverBridge {
           break
         }
       }
+      if slow {
+        guard entries.count == commands.count, entries.allSatisfy({ $0.support != .unknown }),
+          try callScalarInputStructureOutput(connection.connect, selector: Self.routeSelector,
+            scalarInput: [deck.guid], maximumBytes: 48) == rawRoute else {
+          throw ControlWireError.invalid("Incomplete or changed slow-mode route. No slow controls authorized.")
+        }
+        if await cancelled() { throw CancellationError() }
+      }
       try await flight.appendAsync(event: "probe_finished", query: nil, route: rawRoute, message: completion)
       try await flight.finishAsync()
     } catch {
       completion = "Probe incomplete: \(error.localizedDescription). No retry or fallback was sent."
+      if let attempted, !entries.contains(where: { $0.command == attempted }) {
+        entries.append(.init(command: attempted, support: .unknown, detail: "Attempted · no trusted result",
+          responses: [], conditionalAuthorization: false))
+      }
       // No partially successful batch may expose the new motion control.
       entries = entries.map { .init(command: $0.command, support: $0.support,
         detail: $0.detail, responses: $0.responses, conditionalAuthorization: false) }
@@ -1424,8 +1468,8 @@ actor DriverBridge {
         try await flight.finishAsync()
       } catch { completion += " Evidence finalization failed: \(error.localizedDescription)." }
     }
-    for command in TransportCapabilityCatalog.commands where !entries.contains(where: { $0.command == command }) {
-      entries.append(.init(command: command, support: .unknown, detail: "Not queried or no bound terminal result",
+    for command in commands where !entries.contains(where: { $0.command == command }) {
+      entries.append(.init(command: command, support: .unknown, detail: "Not run",
         responses: [], conditionalAuthorization: false))
     }
     return .init(route: route, observedAt: observedAt, receiptURL: flight.directoryURL,
