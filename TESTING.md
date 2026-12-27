@@ -4,7 +4,6 @@ Run from the extracted source root with Xcode 27 selected. These checks do not
 install an application, activate a driver or operate a deck.
 
 ```sh
-export DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer
 test_root=$(mktemp -d /private/tmp/rewinddv-tests.XXXXXX)
 export TMPDIR="$test_root/tmp/"
 export CLANG_MODULE_CACHE_PATH="$test_root/clang-cache"

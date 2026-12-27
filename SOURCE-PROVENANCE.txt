@@ -8,8 +8,8 @@ provenance record their independent identities.
 
 IEC evidence-preserving metadata, epoch-aware mixed NTSC/PAL archives, byte-exact
 segmented exports, atomic receive ownership, cancellation/drain/storage
-safeguards and the M1 lazy inspector layout correction remain present. No new
-upstream ASFireWire implementation is introduced during this consolidation.
+safeguards and the M1 lazy inspector layout correction remain present. The
+current source incorporates selective FireWire transport and diagnostic changes.
 Normal app/CLI hardware paths remain enabled. Historical offline-distribution
 flags and its reduced entitlements remain explicit compatibility options.
 

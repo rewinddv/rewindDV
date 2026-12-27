@@ -7,7 +7,7 @@ Apple silicon only. macOS 26 Tahoe or macOS 27 Golden Gate is required. Older ma
 Runtime observations on macOS 26.6.2 and 27.0.1 are bounded to the recorded builds and workflows. These requirements do not imply universal deck or adapter qualification.
 
 <!-- project-status:start -->
-**Current development:** rewindDV 0.1.23 (Beta). App build 213; driver build 204. [Reviewed public source](https://github.com/rewinddv/rewindDV/tree/8013570bd3ad84275a9006aff50b07a668ceda2f).
+**Current development:** rewindDV 0.1.24 (Beta). App build 214; driver build 205. [Reviewed public source](https://github.com/rewinddv/rewindDV/tree/a301fcc63a76e98689c7d33e4baf11a09f47c36a).
 
 **Latest public download:** [Beta 0.1.23 / Driver B204](https://github.com/rewinddv/rewindDV/releases/tag/beta-0.1.23) — engineering prerelease, Developer ID-signed and notarized. App build 213 includes the matching driver. Use normal macOS approval; no SIP change is required. Offline playback, Surgery and inspection require no driver activation. Hardware qualification remains bounded.
 
