@@ -1,12 +1,12 @@
 {
   "schema_version": 1,
   "development": {
-    "application_version": "0.1.25",
-    "driver_build": 205,
-    "source_revision": "c28df10b55eda6d262ed5caa96eba0928e8c40c0",
-    "state": "Reviewed Beta 0.1.25 source corresponds to App215 and the normal CLI. The retained signed Driver205 has separate Beta 0.1.24 source provenance.",
-    "updated_utc": "2026-12-27T19:32:47.871046+00:00",
-    "application_build": 215,
+    "application_version": "0.1.26",
+    "driver_build": 206,
+    "source_revision": "bc1bd6175a197eaae369873f086c229e18424b17",
+    "state": "App216 and Driver206 are development source with offline validation. The signed Beta 0.1.25 download remains unchanged.",
+    "updated_utc": "2026-12-27T20:06:16.244214+00:00",
+    "application_build": 216,
     "release_channel": "beta"
   },
   "public_release": {
@@ -53,8 +53,8 @@
     "signed_app_ui": "No full signed UI qualification for App215. An offline monitor fixture rendered the STOP warning and interrupted recovery directions. Earlier playback and reentry observations used App213 and Driver204.",
     "historical_b190_startup": "stable final generation before capture; no reset observed during these bounded captures; broader startup/reset coverage remains open",
     "m1_preview": "App189 inspector layout correction and bounded paced offline replay passed on the earlier M1 setup. Physical live-preview retest outstanding. App189 chooser visibility over Screen Sharing unresolved; MacBook Air unavailable for local comparison. Neither result qualifies rebuilt App190/Driver193.",
-    "development": "App215 preserves a synchronized checkpoint when receive cleanup fails and the journal remains writable. This supports offline recovery without declaring the capture complete. Driver205 keeps its original version 0.1.24.",
-    "software_validation": "Beta 0.1.25 passed 597 Swift Testing cases and 14 XCTest cases. Synthetic PAL and NTSC interrupted captures recovered the synchronized frames byte for byte and excluded a failed write tail. Earlier physical observations apply only to the specified builds.",
+    "development": "Driver206 preserves the broadcast flag on an exact managed output lease and waits for a matching clear observation before returning the channel and bandwidth. A persistent broadcast can still exceed the app cleanup deadline. Physical VX2000 behavior remains unverified.",
+    "software_validation": "Beta 0.1.26 passed 597 Swift Testing cases, 14 XCTest cases, 15 CMP tests and receive regressions including a second simulated capture. Unsigned Debug and Release builds passed. Hardware qualification remains tied to the versions tested.",
     "platform_requirements": "Apple silicon only. macOS 26 Tahoe or macOS 27 Golden Gate is required. Older macOS versions and Intel Macs are unsupported; later macOS releases are not currently supported or qualified.",
     "supported_macos": [
       "macOS 26 Tahoe",

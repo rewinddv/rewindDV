@@ -1,18 +1,18 @@
 {
   "schema_version": 1,
-  "source_revision": "c28df10b55eda6d262ed5caa96eba0928e8c40c0",
+  "source_revision": "bc1bd6175a197eaae369873f086c229e18424b17",
   "files": [
     {
       "path": "ACKNOWLEDGMENTS.md",
       "mode": "100644",
-      "git_blob": "c2306ff65240b2acdf3dc1d321ddc701a323907c",
-      "sha256": "4ac05c73bdeb2d13fbc6422f78378af9cdfbac3e1dd5960f277ff496728878e2"
+      "git_blob": "1965917de21699c622a3116e1934ee16db9f47ee",
+      "sha256": "c7bb9c676aa78d9180d3421c9ce178f9f6cba0f8b81a698ed6bb94b6bdeeee5a"
     },
     {
       "path": "ASFWDriver/ASFWDriver.cpp",
       "mode": "100644",
-      "git_blob": "adcd1ab099fde9352e6ef5658eae1d1426e8215f",
-      "sha256": "1053d25d1ad947fab5189a7f6b2e10746510b653fb1e64ed5d17c61b2d2768b8"
+      "git_blob": "b3af833ab3ec4093ada5dfe84302dcc903eade9f",
+      "sha256": "152d4dbb240f2c08c2c812775751e0a09c3f7642a3488a3c2f74dea4b2dec55e"
     },
     {
       "path": "ASFWDriver/ASFWDriver.iig",
@@ -1985,8 +1985,8 @@
     {
       "path": "ASFWDriver/Bus/IRM/IRMClient.hpp",
       "mode": "100644",
-      "git_blob": "d8f8e9c098b99cd2ce5afe57cdacd59df3c768c0",
-      "sha256": "81e61c92f0077d21302d6538fd15c50f4c1907b3b423efb783e4802138c9df47"
+      "git_blob": "f45bca7da1cf890b785133cfdbcf76ea314fd268",
+      "sha256": "14d39e3b761a9ae7b173a0a532eb62ab2ec4e6ee31553a39702353463fec9d39"
     },
     {
       "path": "ASFWDriver/Bus/IRM/IRMFallbackCoordinator.cpp",
@@ -3101,14 +3101,14 @@
     {
       "path": "ASFWDriver/Protocols/AVC/CMP/CMPClient.cpp",
       "mode": "100644",
-      "git_blob": "c53ba75bebf7ab1ed3a8dbda82d79fc05a503937",
-      "sha256": "5497f7e93a68af8852b6ce74a1a1ed03410367cdb5348275eeb43344a277095f"
+      "git_blob": "01e4713721c64770a41ae32ec9895c5327a0b193",
+      "sha256": "b37930551c6a04052077c5aa5e55f45c75a49fd625fda2c1b429f365288261b0"
     },
     {
       "path": "ASFWDriver/Protocols/AVC/CMP/CMPClient.hpp",
       "mode": "100644",
-      "git_blob": "d992113ebc42a15d2a73a6d3ff30b1db93ea3860",
-      "sha256": "815d2f79325adc12ab932548326e8a8d0d7c4908e179c13565a43b96c9b02520"
+      "git_blob": "1783cf829d1e768a7e96dbc0f6f745f810c30087",
+      "sha256": "41372e7e38cbcfd3f0fcbc3c77d698eef34c1444edf7ac059d9a35e0b4771ac6"
     },
     {
       "path": "ASFWDriver/Protocols/AVC/CMP/PCRCodec.hpp",
@@ -4379,8 +4379,8 @@
     {
       "path": "Foundation/Config/AlphaVersion.txt",
       "mode": "100644",
-      "git_blob": "0e7400f186e278665f03c8c207bf0db7f5efba2e",
-      "sha256": "19408c72bbb91a1f1e134b12c4366af698302c129d3a789800be552c92e77dc7"
+      "git_blob": "7db267292f8f04d2e8d453cd2763a14142cb2b47",
+      "sha256": "2f9d5846cd782c38fbe467cf86ec1401dd1b648c42ea4376b1e82c7fb62f4edf"
     },
     {
       "path": "Foundation/Config/App.entitlements",
@@ -4427,8 +4427,8 @@
     {
       "path": "Foundation/Config/IdentityHistory.json",
       "mode": "100644",
-      "git_blob": "2e15cd349edc98ed99e2c6afc861a35787cc6cd7",
-      "sha256": "d28712bc87f6d24b7d88d94b1c9c2b1f8d5f631632eba8d047e984140ef8c52e"
+      "git_blob": "8b2dd7158a16569fd89125a72bb484824f2e2b24",
+      "sha256": "8b468a9809d9de9e293d5512ab85ca60fcd6481df1fe995eaed78390725b3817"
     },
     {
       "path": "Foundation/Config/OfflineApp.entitlements",
@@ -4439,20 +4439,20 @@
     {
       "path": "Foundation/Config/ProductIdentity.hpp",
       "mode": "100644",
-      "git_blob": "70a0a074dae0039c2c34da327aa65497b990949c",
-      "sha256": "34a4c821f9d9a93f3772a68a64a115d942d60d5e241500a373400fa7c0e6003e"
+      "git_blob": "570b7c3de4fed2800307d383a130cbf7ee62f36d",
+      "sha256": "4b29c7edf9318f310933e17296473fc9b5042ec5fb9e353e68ccf97d1ff85ba0"
     },
     {
       "path": "Foundation/Config/ProductIdentity.json",
       "mode": "100644",
-      "git_blob": "f418a2a6a65d5a8bd22f10544aa2ed279182ec96",
-      "sha256": "22c8e647cd774f046e3b4ea26d114b626e0ee6ed8fd4797a357f8f0a99bb7e71"
+      "git_blob": "713f8fe00db8944aea8cf7dfad18a7ac8f6670d6",
+      "sha256": "e7be8761a8355df232b3bd8ce1684fbf73c11dbf0b05afb89e9e8c6ff9eae7ed"
     },
     {
       "path": "Foundation/Config/ProductIdentity.xcconfig",
       "mode": "100644",
-      "git_blob": "67df1d51b044840a5aa563c8ebe7de6d0e3a60e3",
-      "sha256": "7da8e390a7f9f42282e0b578ca5b3925ae0401d52eb6441757b63ea4d692fd8c"
+      "git_blob": "cb79b7f79c8a1e31464823704ea673c9dfb16221",
+      "sha256": "deecc75dc78cea73a6542f92f8a0ffe8751fd21f300b75994866bddc7878c65b"
     },
     {
       "path": "Foundation/DEVELOPMENT.md",
@@ -4541,14 +4541,14 @@
     {
       "path": "Foundation/DriverPolicy/FoundationReceiveService.cpp",
       "mode": "100644",
-      "git_blob": "5bad0d208a658a9868840cd56d3e223a9dc05f40",
-      "sha256": "238ae96eb62eedf7521613fe4d3a72618cdb0ee8abbf3c14283c629e4ed7f327"
+      "git_blob": "91575ab8dee7ff9104a3459da7c4196f67031c12",
+      "sha256": "6f675037ea59e445b654b7d4cd8e00ef5bf78335165961b872ef2b9936a8017e"
     },
     {
       "path": "Foundation/DriverPolicy/FoundationReceiveService.hpp",
       "mode": "100644",
-      "git_blob": "15d4ee6198834218a73d0171a342d81f222e556b",
-      "sha256": "c6bce7acd76bbd9b8eeb090a8d7ea8ca2cf8893113d84aca814b110bfd853649"
+      "git_blob": "726978d2a7039df6159954750851d39312c0907b",
+      "sha256": "7397641d807ba93f8c3fd3d0d4102287712d2256be5824d8ba97a505292c1b9d"
     },
     {
       "path": "Foundation/DriverPolicy/FoundationReceiveWire.hpp",
@@ -4649,8 +4649,8 @@
     {
       "path": "Foundation/DriverPolicy/Tests/FoundationRawReceiveTests.cpp",
       "mode": "100644",
-      "git_blob": "f88dd5005afcbf2ab1519ff4391dd8f622044bcc",
-      "sha256": "763d0045897ce5a9552eeecee26c920766cc2c3d88164967131c9a1adbdba7f5"
+      "git_blob": "9723c68c8f94cb1d86dda45a5fb1e96102729be6",
+      "sha256": "e1341415e67202dae2b83b9188758ce4c50ba9ce81d4ca2c96d3580725e4f8fd"
     },
     {
       "path": "Foundation/DriverPolicy/Tests/FoundationReceiveLifecycleTests.cpp",
@@ -4661,8 +4661,8 @@
     {
       "path": "Foundation/DriverPolicy/Tests/FoundationReceiveOuterGateTests.rb",
       "mode": "100644",
-      "git_blob": "8e6ade51558f4f7454b728a0a55facec9fa1275f",
-      "sha256": "28e989ba2a5d92fb4978889073add0d2d010336b19493d17e2c602d7bb255514"
+      "git_blob": "34afe77a6498791d970832ef26d19b4514242c62",
+      "sha256": "e975df4396118b57f37eb45621fea7557357c1c4b6d4baa966005cb1d4028c47"
     },
     {
       "path": "Foundation/DriverPolicy/Tests/FoundationRuntimeBorrowedClientSourceTests.rb",
@@ -5189,8 +5189,8 @@
     {
       "path": "Foundation/Sources/RewindDVMonitorCore/ProductIdentity.swift",
       "mode": "100644",
-      "git_blob": "0ccdfb445dbe443795568a411220d25bff8d9ad1",
-      "sha256": "6e25e381a7e54a645bd3c881284682868ec55acd078a80fd006ea65a1fcf93ec"
+      "git_blob": "e31c04222ccf5a4e28e3c0abf218215185731207",
+      "sha256": "0368980aa1ee49b707ddd1e0744aeabeb2c5ef0842637055aa07b4a206fda270"
     },
     {
       "path": "Foundation/Sources/RewindDVMonitorCore/ReceiveMediaFormatEvidence.swift",
@@ -5621,8 +5621,8 @@
     {
       "path": "Foundation/Tests/RewindDVMonitorCoreTests/ProductIdentityTests.swift",
       "mode": "100644",
-      "git_blob": "42e4f4ce28176f06d58058a76ac6325a52f70e41",
-      "sha256": "52fdfd829ed96777c84455cb7a1d00142d6018c9407efe4e26145f62fe2b863d"
+      "git_blob": "5d559e679124237b331c43677925bd5c53e47b0e",
+      "sha256": "e26fd8e661b8609ad464d5ec27204f7c6ff592fb9d5f5fb829c207e681b09d5c"
     },
     {
       "path": "Foundation/Tests/RewindDVMonitorCoreTests/ReceiveMediaFormatEvidenceTests.swift",
@@ -6179,8 +6179,8 @@
     {
       "path": "Foundation/Tools/test-command-cli.py",
       "mode": "100644",
-      "git_blob": "f3ab58ec8f79304bdb6c59810e4fbaea51a34a90",
-      "sha256": "08fac3a278ded3bd30c36127b7d0cfe4deca050ddbf95dc4dccacc2e29ffbc4f"
+      "git_blob": "63b9c20c14bc71b8fc98192f4b3e68e2fec0b79d",
+      "sha256": "a9d23f9f80ed7fc7dc999b4519d89b6cd5042173eb389a957cc06507ae725a43"
     },
     {
       "path": "Foundation/Tools/test-developer-id-verification.py",
@@ -6197,8 +6197,8 @@
     {
       "path": "Foundation/Tools/test-product-identity.py",
       "mode": "100644",
-      "git_blob": "1025292ddd72bda0688adbfe5751a1fa29cbab85",
-      "sha256": "d97b10515026ee3ff1adcccdbfaeca1f1b6fc19990adb195ff0557189ba6f1a6"
+      "git_blob": "5d3a1cfd8caba7e2980a4dc82e7eaade5fcb2e70",
+      "sha256": "59d13b4edc793333e131384024ea6671a6a3f0c6828e9ec629c5552233160b34"
     },
     {
       "path": "Foundation/Tools/test-signature-comparison.rb",
@@ -6809,8 +6809,8 @@
     {
       "path": "tests/protocols/CMPConnectionTests.cpp",
       "mode": "100644",
-      "git_blob": "a453f66c17a7cd45de8b2a619cfafe6dfb1dbb23",
-      "sha256": "e9923ec9155b83010607b2f05dc8788aacd797b4a20b3702c80d52e1498b5e22"
+      "git_blob": "90e2f7d07196bef6be0ea8036a9b06f67f59f7f1",
+      "sha256": "92d622251785f99a2ba8a49722eb85f47f809c565744cd1121d57e3afbd29b00"
     },
     {
       "path": "tests/protocols/FCPHandleLifetimeTests.cpp",
