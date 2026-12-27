@@ -3,11 +3,10 @@
 Use Xcode 27 and its installed Apple SDKs on macOS. Preserve the project's
 per-target architectures and deployment settings. The app deployment floor is
 macOS 26.0; that setting alone is not a qualification claim for every OS release.
-Beta 0.1.22 uses an app-only identity that retains signed Driver203. Source
-verification therefore compiles only the host. The driver target rejects this
-reuse reservation rather than rebuilding an unchanged driver. A fresh driver
-uses a separately reserved component identity and the full archive workflow.
-Public distribution builds are prepared independently; retained artifacts stay immutable.
+
+Beta 0.1.24 development builds App214 and Driver205 together. Use the selected
+Xcode toolchain or set `DEVELOPER_DIR` explicitly before running these commands.
+The signed Beta 0.1.23 download retains App213 and Driver204.
 
 Clone `https://github.com/rewinddv/rewindDV.git` and run from its root.
 The automatic source archives on historical LAB release tags are hub snapshots;
@@ -16,23 +15,13 @@ and host-test sources are required alongside Foundation. Do not substitute the
 historical root project generator or packaging scripts.
 
 ```sh
-export DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer
 build_root=$(mktemp -d /private/tmp/rewinddv-build.XXXXXX)
 export TMPDIR="$build_root/tmp/"
 export CLANG_MODULE_CACHE_PATH="$build_root/clang-cache"
 export SWIFT_MODULECACHE_PATH="$build_root/swift-cache"
 mkdir -p "$TMPDIR" "$CLANG_MODULE_CACHE_PATH" "$SWIFT_MODULECACHE_PATH"
-python3 -B - "$PWD/Foundation/RewindDV.xcodeproj/project.pbxproj" "$build_root" <<'PY'
-import sys, plistlib
-from pathlib import Path
-sys.path.insert(0, str(Path.cwd() / "Foundation/Tools"))
-from driver_reuse import app_only_project
-output = Path(sys.argv[2]) / "AppOnly.xcodeproj"
-output.mkdir()
-(output / "project.pbxproj").write_bytes(plistlib.dumps(app_only_project(Path(sys.argv[1]))))
-PY
-xcodebuild -project "$build_root/AppOnly.xcodeproj" -target RewindDV \
-  SRCROOT="$PWD/Foundation" PROJECT_DIR="$PWD/Foundation" \
+python3 -B Foundation/Tools/product_identity.py --check
+xcodebuild -project Foundation/RewindDV.xcodeproj -target RewindDV \
   -configuration Release SYMROOT="$build_root/Products" \
   OBJROOT="$build_root/Intermediates" \
   CLANG_MODULE_CACHE_PATH="$build_root/Modules" CODE_SIGNING_ALLOWED=NO build
@@ -60,8 +49,8 @@ and retain exact toolchain and source provenance. For a reuse reservation, use
 `Foundation/Tools/build-app-only.py` with the exact pinned signed DEXT and its
 original public-source receipt; see [retained-driver packaging](Foundation/Docs/UnchangedDriverPackaging.md)
 and [the release workflow](RELEASING.md). An arbitrary installed driver is not a
-valid substitute. The unsigned compile above contains no driver and is not a
-distribution or acquisition-qualified app.
+valid substitute. The unsigned compile above checks both components. It does not
+produce an installable distribution or qualify acquisition.
 
 For a fresh-driver Apple Development Debug build, retain Automatic target signing and pass
 `CODE_SIGNING_ALLOWED=YES DEVELOPMENT_TEAM=YOUR_TEAM_ID` with isolated outputs.

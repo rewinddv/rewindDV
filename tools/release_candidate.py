@@ -390,7 +390,7 @@ def environment(work):
     env = {"PATH": "/usr/bin:/bin:/usr/sbin:/sbin", "LANG": "en_US.UTF-8"}
     if "HOME" in os.environ:
         env["HOME"] = os.environ["HOME"]
-    env["DEVELOPER_DIR"] = "/Applications/Xcode.app/Contents/Developer"
+    # Use the system xcode-select toolchain without inheriting a shell override.
     for key, part in [("TMPDIR", "tmp"), ("CLANG_MODULE_CACHE_PATH", "clang-cache"), ("SWIFT_MODULECACHE_PATH", "swift-cache")]:
         p = work / part
         p.mkdir(parents=True, exist_ok=True)

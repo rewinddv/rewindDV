@@ -391,11 +391,11 @@ class DisclosureBlobTests(unittest.TestCase):
 class PreparationTests(unittest.TestCase):
     def test_build_environment_drops_external_overrides(self):
         with tempfile.TemporaryDirectory() as t, patch.dict(os.environ, {
-            "XCODE_XCCONFIG_FILE": "/tmp/override.xcconfig", "SDKROOT": "unreviewed-sdk",
+            "DEVELOPER_DIR": "/tmp/unreviewed", "XCODE_XCCONFIG_FILE": "/tmp/override.xcconfig", "SDKROOT": "unreviewed-sdk",
             "OTHER_CFLAGS": "-include /tmp/private.h", "DYLD_INSERT_LIBRARIES": "/tmp/injected.dylib",
             "GH_TOKEN": "synthetic-secret", "PATH": "/tmp/untrusted-bin"}):
             env = r.environment(Path(t))
-            for key in ["XCODE_XCCONFIG_FILE", "SDKROOT", "OTHER_CFLAGS", "DYLD_INSERT_LIBRARIES", "GH_TOKEN"]:
+            for key in ["DEVELOPER_DIR", "XCODE_XCCONFIG_FILE", "SDKROOT", "OTHER_CFLAGS", "DYLD_INSERT_LIBRARIES", "GH_TOKEN"]:
                 self.assertNotIn(key, env)
             self.assertEqual(env["PATH"], "/usr/bin:/bin:/usr/sbin:/sbin")
 
@@ -456,10 +456,18 @@ class PreparationTests(unittest.TestCase):
 
     def test_build_settings_derive_versions_and_check_duplicate_consistency(self):
         root = Path(__file__).resolve().parents[1]
-        app = {"PRODUCT_BUNDLE_IDENTIFIER": r.APP_ID, "CURRENT_PROJECT_VERSION": "213", "MARKETING_VERSION": "0.1.23"}
-        driver = {"PRODUCT_BUNDLE_IDENTIFIER": r.DRIVER_ID, "CURRENT_PROJECT_VERSION": "204", "MARKETING_VERSION": "0.1.23"}
+        identity = json.loads((root / "Foundation/Config/ProductIdentity.json").read_text())
+        version = identity["product_version"]
+        driver_version = identity.get("driver_reuse", identity)["product_version"]
+        app_build, driver_build = str(identity["app_build"]), str(identity["driver_build"])
+        app = {"PRODUCT_BUNDLE_IDENTIFIER": r.APP_ID, "CURRENT_PROJECT_VERSION": app_build, "MARKETING_VERSION": version}
+        driver = {"PRODUCT_BUNDLE_IDENTIFIER": r.DRIVER_ID, "CURRENT_PROJECT_VERSION": driver_build, "MARKETING_VERSION": driver_version}
         settings = [{"buildSettings": b} for b in [app, driver, driver.copy()]]
-        expected = {"product_version":"0.1.23", "release_channel":"beta", "application_version":"0.1.23", "app_bundle_build":"213", "driver_build":"204", "app_bundle_version":"0.1.23", "driver_bundle_version":"0.1.23"}
+        expected = {"product_version": version, "release_channel": identity["channel"], "application_version": version,
+                    "app_bundle_build": app_build, "driver_build": driver_build,
+                    "app_bundle_version": version, "driver_bundle_version": driver_version}
+        if "driver_reuse" in identity:
+            expected["driver_reuse"] = identity["driver_reuse"]
         self.assertEqual(r.versions_from_settings(root, settings), expected)
         for field, value in [("CURRENT_PROJECT_VERSION", "193"), ("MARKETING_VERSION", "0.1.0")]:
             bad = copy.deepcopy(settings); bad[-1]["buildSettings"][field] = value
