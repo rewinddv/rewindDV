@@ -339,3 +339,39 @@ private func handshakeRoute(_ changedOffset: Int? = nil) throws -> FoundationRou
   #expect(!permits("193", "0.1.0", "193"))
   #expect(!permits("193", "0.1.0", "194", "0.1.0"))
 }
+
+@Test func diagnosticsPlacesCollapsibleCompatibilityReportBelowFlightRecorderAndPreservesPreviewBeforeCopy() throws {
+  let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
+    .deletingLastPathComponent().deletingLastPathComponent()
+  let app = try String(contentsOf: root.appendingPathComponent("App/RewindDVApp.swift"), encoding: .utf8)
+  let support = try String(contentsOf: root.appendingPathComponent("App/SupportDiagnostics.swift"), encoding: .utf8)
+
+  let diagnosticsStart = try #require(app.range(of: "private struct DiagnosticsPage: View"))
+  let diagnostics = app[diagnosticsStart.lowerBound...]
+  let flightRecorder = try #require(diagnostics.range(of: "AlphaDiagnosticsView("))
+  let compatReport = try #require(diagnostics.range(of: "SanitizedCompatibilityReportView("))
+  let transportLogs = try #require(diagnostics.range(of: "ArchiveSection(\"Transport status logs\")"))
+  #expect(flightRecorder.lowerBound < compatReport.lowerBound && compatReport.lowerBound < transportLogs.lowerBound)
+
+  #expect(!app.contains("@Published var observedDriverAttachment"))
+  #expect(app.contains("case .noExactRequiredBuildService:"))
+  #expect(app.contains("case .ambiguousRequiredBuildServices(let count):"))
+  #expect(app.contains("case .differentAttachedBuilds(let builds):"))
+  #expect(app.contains("wholeTapeActive"))
+  #expect(app.contains("installerInFlight ? .unobserved : observedDriverAttachment"))
+  #expect(app.contains("model.invalidateDriverAttachmentObservation()"))
+  #expect(app.contains("priorInterruptedSegments: live.priorResetSegmentsInJob"))
+  #expect(!app.contains("Button(\"Copy Sanitized Report\")"))
+
+  #expect(support.contains("ArchiveSection(\"Compatibility test report\""))
+  #expect(!support.contains("GroupBox("))
+  #expect(support.contains("struct SanitizedCompatibilityReportView: View, Equatable"))
+  #expect(support.contains(".accessibilityIdentifier(\"compatibility-report-preview\")"))
+  #expect(support.contains("Button(\"Copy Sanitized Report\")"))
+  #expect(support.contains("Self.copyToPasteboard(reportMarkdown)"))
+
+  #expect(DriverBuildAssessment.assess([], required: 207) == .absent)
+  #expect(DriverBuildAssessment.assess([207], required: 207) == .exact)
+  #expect(DriverBuildAssessment.assess([206, nil], required: 207) == .differentBuilds([206, nil]))
+  #expect(DriverBuildAssessment.assess([207, 207], required: 207) == .ambiguous(2))
+}

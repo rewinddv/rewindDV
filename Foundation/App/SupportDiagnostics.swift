@@ -154,3 +154,58 @@ struct AlphaDiagnosticsView: View {
     }
   }
 }
+
+struct SanitizedCompatibilityReportView: View, Equatable {
+  let reportMarkdown: String
+  @State private var copiedMarkdown: String?
+
+  nonisolated static func == (lhs: Self, rhs: Self) -> Bool {
+    lhs.reportMarkdown == rhs.reportMarkdown
+  }
+
+  static func copyToPasteboard(_ text: String, pasteboard: NSPasteboard = .general) {
+    pasteboard.clearContents()
+    pasteboard.setString(text, forType: .string)
+  }
+
+  var body: some View {
+    ArchiveSection("Compatibility test report") {
+      Text("Preview the sanitized public issue template locally before copying. File paths, GUIDs, serial numbers, raw device strings, hashes and logs are omitted; unobserved fields remain unknown for you to fill in.")
+        .font(.caption)
+        .foregroundStyle(.secondary)
+      Text(reportMarkdown)
+        .font(.caption.monospaced())
+        .textSelection(.enabled)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .fixedSize(horizontal: false, vertical: true)
+        .padding(10)
+        .background(Color(nsColor: .textBackgroundColor), in: RoundedRectangle(cornerRadius: 8))
+        .overlay {
+          RoundedRectangle(cornerRadius: 8)
+            .stroke(Color.primary.opacity(0.10), lineWidth: 1)
+            .accessibilityHidden(true)
+        }
+        .accessibilityLabel("Sanitized compatibility report Markdown preview")
+        .accessibilityIdentifier("compatibility-report-preview")
+      HStack(spacing: 12) {
+        Button("Copy Sanitized Report") {
+          Self.copyToPasteboard(reportMarkdown)
+          copiedMarkdown = reportMarkdown
+        }
+        .buttonStyle(.borderedProminent)
+        .accessibilityIdentifier("copy-sanitized-compatibility-report")
+        if copiedMarkdown == reportMarkdown {
+          Text("Copied visible Markdown to clipboard. Review remaining unknown fields and confirm the privacy checkbox before posting.")
+            .font(.caption)
+            .foregroundStyle(.secondary)
+            .accessibilityIdentifier("compatibility-report-copied-notice")
+        }
+      }
+    }
+    .onChange(of: reportMarkdown) { _, updated in
+      if copiedMarkdown != updated {
+        copiedMarkdown = nil
+      }
+    }
+  }
+}

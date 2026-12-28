@@ -74,6 +74,9 @@ struct LiveReceiveBatch: Sendable {
   @Published private(set) var active = false
   @Published private(set) var waitingForAdmission = false
   @Published private(set) var hasReceiveSession = false
+  private(set) var completedPostDrainStatistics = false
+  private(set) var priorResetSegmentsInJob = 0
+  private var pendingContinuationSegments = 0
   @Published private(set) var hasCurrentPreview = false
   @Published private(set) var startRejection: ReceiveStartDiagnostic?
   @Published private(set) var busy = false
@@ -276,7 +279,13 @@ struct LiveReceiveBatch: Sendable {
              beforeAdmission: (@MainActor () async throws -> Void)? = nil,
              admissionFinished: (@MainActor () -> Void)? = nil,
              onReceiving: (@MainActor () -> Void)? = nil) {
-    guard !active, !busy, !lockedOut else { admissionFinished?(); return }
+    guard !active, !busy, !lockedOut else {
+      pendingContinuationSegments = 0
+      admissionFinished?()
+      return
+    }
+    let continuationCount = captureFolderKind == .wholeTapePayload ? pendingContinuationSegments : 0
+    pendingContinuationSegments = 0
     busy = true
     busResetObserved = false; resetSegmentClosed = false
     // Revoke prior connection metadata immediately, before receive preparation.
@@ -309,6 +318,8 @@ struct LiveReceiveBatch: Sendable {
     captureClipMessage = nil; captureClipReceipt = nil
     flightURL = nil
     hasReceiveSession = false
+    completedPostDrainStatistics = false
+    priorResetSegmentsInJob = continuationCount
     hasCurrentPreview = false
     startRejection = nil
     waitingForAdmission = true
@@ -499,6 +510,7 @@ struct LiveReceiveBatch: Sendable {
         mediaFormats = await bridge.receivedMediaFormats()
         pendingDurabilityRecords = 0; writerUnderPressure = false
         if let final = await bridge.completedReceiveStatistics() {
+          completedPostDrainStatistics = true
           packetsSeen = final.status.packetsSeen; knownDroppedPackets = final.status.dropped
           oversizedPackets = final.status.oversized; completeFrames = final.assembledFrames
           incompleteFrames = final.incompleteFrames; continuityBreaks = final.discontinuities
@@ -688,6 +700,7 @@ struct LiveReceiveBatch: Sendable {
   func carryStopObligationAcrossReset(from old: FoundationRoute, to fresh: FoundationRoute) {
     guard canReconnectAfterBusReset, old.guid == fresh.guid,
       old.driverInstanceID == fresh.driverInstanceID, old != fresh else { return }
+    pendingContinuationSegments = priorResetSegmentsInJob + 1
     if receiverStopObligationRoute == old { receiverStopObligationRoute = fresh }
     tapeStopFeedback = "Reconnecting after a bus reset. Tape STOP is still unconfirmed; any missing footage remains unknown."
   }
