@@ -132,6 +132,7 @@ struct ForwardPlayEvidenceGate {
   func start(route: FoundationRoute, interval: Duration = .milliseconds(100),
     timeout: Duration = .seconds(15),
     sample: @escaping @Sendable () async throws -> DeviceInspectionReport,
+    progress: @escaping @MainActor (DeviceInspectionReport) -> Void = { _ in },
     observed: @escaping @MainActor (DeviceInspectionReport) -> Void,
     failed: @escaping @MainActor (String) -> Void) {
     precondition(task == nil, "Previous PLAY observation must be joined")
@@ -143,7 +144,9 @@ struct ForwardPlayEvidenceGate {
         do {
           let report = try await sample()
           guard self.token == run else { break }
-          if try gate.observe(report) {
+          let matched = try gate.observe(report)
+          progress(report)
+          if matched {
             observed(report)
             break
           }

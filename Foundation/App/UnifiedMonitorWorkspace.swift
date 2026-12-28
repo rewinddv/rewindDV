@@ -337,6 +337,38 @@ private struct CaptureElapsedDisplay: View {
   }
 }
 
+private struct LiveCaptureStatusDisplay: View {
+  @ObservedObject var statusMonitor: LiveCaptureStatusMonitor
+
+  var body: some View {
+    TimelineView(.periodic(from: .now, by: 1)) { _ in
+      let now = DispatchTime.now().uptimeNanoseconds
+      if let text = statusMonitor.state.displayText(atUptimeNanoseconds: now) {
+        let motion = statusMonitor.state.effectiveDeckMotion(atUptimeNanoseconds: now)
+        let phase = statusMonitor.state.receivePhase(atUptimeNanoseconds: now)
+        let needsAttention = motion == .unknown || phase.isAttentionState
+        let tint: Color = needsAttention ? .orange : .secondary
+        HStack(spacing: 7) {
+          Image(systemName: needsAttention ? "waveform.badge.exclamationmark" : "dot.radiowaves.left.and.right")
+            .foregroundStyle(needsAttention ? .orange : .green)
+            .accessibilityHidden(true)
+          Text(text)
+            .font(.caption.monospacedDigit().weight(.medium))
+            .foregroundStyle(needsAttention ? .orange : .primary)
+            .textSelection(.enabled)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(.horizontal, 10)
+        .padding(.vertical, 7)
+        .background(tint.opacity(0.10), in: RoundedRectangle(cornerRadius: 8))
+        .accessibilityElement(children: .combine)
+        .accessibilityIdentifier("live-transport-receive-status")
+        .help("Reported deck transport paired with complete DV frames or observed HDV payload records. Missing data can have several causes.")
+      }
+    }
+  }
+}
+
 private struct LivePictureSurface: View {
   @ObservedObject var preview: LiveDVPreview
   var body: some View {
@@ -1066,6 +1098,9 @@ struct UnifiedMonitorWorkspace: View {
   private var transportNotices: some View {
     VStack(spacing: 10) {
       if source == .deck {
+        if live.active {
+          LiveCaptureStatusDisplay(statusMonitor: live.captureStatus)
+        }
         CaptureStartAdmissionNotice(live: live)
         if wholeTape.active {
           VStack(alignment: .leading, spacing: 8) {

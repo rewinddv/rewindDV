@@ -24,8 +24,50 @@ struct LiveReceiveBatch: Sendable {
   }
 }
 
+@MainActor final class LiveCaptureStatusMonitor: ObservableObject {
+  private(set) var state = LiveCaptureStatusState()
+  private var lastPublishedSummary: SummaryKey?
+
+  private struct SummaryKey: Equatable {
+    let visible: Bool
+    let motion: LiveCaptureStatusState.ReportedDeckMotion
+    let phaseCategory: Int
+  }
+
+  private static func summaryKey(for state: LiveCaptureStatusState, at now: UInt64) -> SummaryKey {
+    let phaseCategory: Int = switch state.receivePhase(atUptimeNanoseconds: now) {
+    case .inactive: 0
+    case .receivingHDVPayload: 1
+    case .receivingDVAndHDV: 5
+    case .noHDVPayload: 6
+    case .waitingForFirstCompleteDVFrame: 2
+    case .receivingCompleteDVFrames: 3
+    case .noCompleteDVFrames: 4
+    }
+    return SummaryKey(
+      visible: state.receiveActive && state.isVisibleForSelection,
+      motion: state.effectiveDeckMotion(atUptimeNanoseconds: now),
+      phaseCategory: phaseCategory)
+  }
+
+  func update(
+    atUptimeNanoseconds now: UInt64 = DispatchTime.now().uptimeNanoseconds,
+    _ mutation: (inout LiveCaptureStatusState) -> Void
+  ) {
+    var next = state
+    mutation(&next)
+    state = next
+    let summary = Self.summaryKey(for: next, at: now)
+    if summary != lastPublishedSummary {
+      lastPublishedSummary = summary
+      objectWillChange.send()
+    }
+  }
+}
+
 @MainActor final class LiveMonitorModel: ObservableObject {
   let preview: LiveDVPreview
+  let captureStatus = LiveCaptureStatusMonitor()
   @Published private(set) var busResetObserved = false
   private(set) var resetSegmentClosed = false
   var canReconnectAfterBusReset: Bool { resetSegmentClosed && !active && !busy && !lockedOut }
@@ -140,11 +182,18 @@ struct LiveReceiveBatch: Sendable {
         self.sessionID == id, self.task != nil, !self.lockedOut else { return }
       self.tapePlayObserver.start(route: route, sample: {
         try await bridge.inspectDevice(deck, transportOnly: true, expectedRoute: route)
-      }, observed: { [weak self] _ in
-        guard let self, self.sessionID == id, self.captureElapsedAwaitingPlay else { return }
+      }, progress: { [weak self] report in
+        guard let self, self.sessionID == id else { return }
+        self.observeTransportReport(report.validatedTransportState, route: route)
+      }, observed: { [weak self] report in
+        guard let self, self.sessionID == id else { return }
+        self.observeTransportReport(report.validatedTransportState, route: route)
+        guard self.captureElapsedAwaitingPlay else { return }
         self.markCaptureTransportPlaying()
       }, failed: { [weak self] reason in
-        guard let self, self.sessionID == id, self.captureElapsedAwaitingPlay else { return }
+        guard let self, self.sessionID == id else { return }
+        self.invalidateTransportStatus()
+        guard self.captureElapsedAwaitingPlay else { return }
         self.diagnosticWarning = "Tape-motion elapsed time is awaiting qualified PLAY evidence: \(reason)"
       })
     }
@@ -157,6 +206,44 @@ struct LiveReceiveBatch: Sendable {
     next.stop(atUptimeNanoseconds: instant)
     captureElapsedAwaitingPlay = false
     if next != captureElapsed { captureElapsed = next }
+  }
+
+  func observeTransportReport(
+    _ response: [UInt8]?,
+    route: FoundationRoute,
+    atUptimeNanoseconds instant: UInt64 = DispatchTime.now().uptimeNanoseconds
+  ) {
+    captureStatus.update(atUptimeNanoseconds: instant) {
+      $0.observeTransport(
+        response: response,
+        routeIdentity: route.routeIdentityString,
+        atUptimeNanoseconds: instant)
+    }
+  }
+
+  func invalidateTransportStatus(
+    atUptimeNanoseconds instant: UInt64 = DispatchTime.now().uptimeNanoseconds
+  ) {
+    captureStatus.update(atUptimeNanoseconds: instant) {
+      $0.invalidateTransport()
+    }
+  }
+
+  func observeSelectedRouteChange(
+    _ route: FoundationRoute?,
+    atUptimeNanoseconds instant: UInt64 = DispatchTime.now().uptimeNanoseconds
+  ) {
+    captureStatus.update(atUptimeNanoseconds: instant) {
+      $0.observeRouteChange(to: route?.routeIdentityString)
+    }
+  }
+
+  func resetCaptureStatusForBusReset(
+    atUptimeNanoseconds instant: UInt64 = DispatchTime.now().uptimeNanoseconds
+  ) {
+    captureStatus.update(atUptimeNanoseconds: instant) {
+      $0.resetForBusReset()
+    }
   }
 
   /// A new STOP intent revokes startup PLAY immediately, before its AV/C reply.
@@ -261,6 +348,12 @@ struct LiveReceiveBatch: Sendable {
         hasCurrentPreview = true
         preview.metadata.setRawURL(ingestRequested ? flightURL?.appendingPathComponent("receive.records.raw") : nil)
         try Task.checkCancellation()
+        let receiveStartInstant = DispatchTime.now().uptimeNanoseconds
+        captureStatus.update(atUptimeNanoseconds: receiveStartInstant) {
+          $0.beginReceive(
+            routeIdentity: expectedRoute?.routeIdentityString,
+            atUptimeNanoseconds: receiveStartInstant)
+        }
         active = true
         startingReceive = false
         busy = awaitingTapeStop
@@ -298,6 +391,10 @@ struct LiveReceiveBatch: Sendable {
             if next != captureElapsed { captureElapsed = next }
             preview.offerPreservedFrame(frame.bytes, ordinal: frame.ordinal, sourceTimecode: frame.timecode)
           }
+          let batchObservedAt = DispatchTime.now().uptimeNanoseconds
+          captureStatus.update(atUptimeNanoseconds: batchObservedAt) {
+            $0.observeCompleteDVFrames(batch.assembledFrames, atUptimeNanoseconds: batchObservedAt)
+          }
           let now = ContinuousClock.now
           if now - uiUpdateTime >= .milliseconds(250) || batch.status.state != priorUIState {
             uiUpdateTime = now; priorUIState = batch.status.state
@@ -309,6 +406,10 @@ struct LiveReceiveBatch: Sendable {
             incompleteFrames = batch.incompleteFrames; continuityBreaks = batch.discontinuities
             rejectedPackets = batch.rejectedPackets; deliverySkips = receiver.skippedDeliveryFrames
             mediaFormats = await bridge.receivedMediaFormats()
+            let mediaObservedAt = DispatchTime.now().uptimeNanoseconds
+            captureStatus.update(atUptimeNanoseconds: mediaObservedAt) {
+              $0.observeHDVPayloadRecords(mediaFormats.hdvPayloadRecords, atUptimeNanoseconds: mediaObservedAt)
+            }
             let persistence = await bridge.livePersistenceHealth()
             pendingDurabilityRecords = persistence.pendingRecords
             durableRecords = persistence.durableThrough
@@ -323,7 +424,10 @@ struct LiveReceiveBatch: Sendable {
             do { try await bridge.recordMonitorDiagnostics(diagnostics + (hasCurrentPreview ? "; " + preview.timingDiagnostics : "")) }
             catch { diagnosticWarning = "Preview diagnostics could not be saved; raw receive continues: \(error.localizedDescription)" }
           }
-          if batch.status.state == 3 { busResetObserved = true }
+          if batch.status.state == 3 {
+            busResetObserved = true
+            resetCaptureStatusForBusReset()
+          }
           if batch.status.state >= 2 {
             // A terminal bus reset or receive failure can have successful
             // resource cleanup. Neither proves that the tape has stopped.
@@ -433,6 +537,11 @@ struct LiveReceiveBatch: Sendable {
         }
       }
       await preview.end(retainingImage: true, finalFrame: finalFrame)
+      if busResetObserved {
+        resetCaptureStatusForBusReset()
+      } else {
+        captureStatus.update { $0.endReceive() }
+      }
       active = false
       if ingestRequested, !lockedOut, !failed, let flightURL {
         ingestDetail = "Verifying raw records and exporting complete DV frames…"
@@ -611,6 +720,7 @@ struct LiveReceiveBatch: Sendable {
           return try await bridge.inspectDevice(deck, transportOnly: true, expectedRoute: route)
         }, update: { [weak self] report, stopped in
           guard let self, self.sessionID == id, self.awaitingTapeStop else { return }
+          self.observeTransportReport(report.validatedTransportState, route: route)
           // The elapsed display ends at the first fresh device-reported STOP.
           // Receive remains open until the second independent STOP below.
           if report.validatedTransportState == [0x0c, 0x20, 0xc4, 0x60] {
@@ -627,6 +737,7 @@ struct LiveReceiveBatch: Sendable {
           }
         }, failed: { [weak self] reason in
           guard let self, self.sessionID == id, self.awaitingTapeStop else { return }
+          self.invalidateTransportStatus()
           self.tapeStopNeedsAttention = true
           self.tapeStopFeedback = "STOP could not be confirmed: \(reason). Receive remains active. Use physical STOP, then confirm below."
         })

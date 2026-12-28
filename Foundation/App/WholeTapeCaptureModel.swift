@@ -625,7 +625,7 @@ private actor WholeTapeEvidence {
   }
 
   private static func identity(_ route: FoundationRoute) -> String {
-    "\(route.guid):\(route.driverInstanceID):\(route.deviceIncarnation):\(route.routeEpoch):\(route.generation):\(route.nodeID)"
+    route.routeIdentityString
   }
 
   private func reconnectAfterReset(model: RewindDVModel, live: LiveMonitorModel,
@@ -642,6 +642,7 @@ private actor WholeTapeEvidence {
       }
       if stopRequested { throw JobError.cancelled }
       guard live.busResetObserved else { throw originalError }
+      live.resetCaptureStatusForBusReset()
       await live.waitForReceiveEnd()
       guard live.canReconnectAfterBusReset else {
         throw JobError.attention("Reset recovery refused: old receive ownership or saved-data durability is uncertain. " + live.detail)
@@ -707,10 +708,15 @@ private actor WholeTapeEvidence {
       }
       let report: DeviceInspectionReport
       do { report = try await model.bridge.inspectDevice(deck, transportOnly: true, expectedRoute: route) }
-      catch { if recoveryStarted != nil { recoveryForcePhysicalStop = true }; throw error }
+      catch {
+        if receiving { live.invalidateTransportStatus() }
+        if recoveryStarted != nil { recoveryForcePhysicalStop = true }
+        throw error
+      }
       let digest = try await save(report, to: evidence)
       if stopRequested { throw JobError.cancelled }
       guard !report.controlLockedOut, report.transportFailure == nil, report.route == route else {
+        if receiving { live.invalidateTransportStatus() }
         if recoveryStarted != nil { recoveryForcePhysicalStop = true }
         throw JobError.attention("Transport observation lost authority. Capture is not declared complete.")
       }
@@ -720,6 +726,12 @@ private actor WholeTapeEvidence {
         progressRecorded = true
       }
       let observedAt = DispatchTime.now().uptimeNanoseconds
+      if receiving {
+        live.observeTransportReport(
+          report.validatedTransportState,
+          route: route,
+          atUptimeNanoseconds: observedAt)
+      }
       let decision = gate.observe(response: report.validatedTransportState, route: gate.routeIdentity,
         receipt: report.receiptURL.path, uptimeNanoseconds: observedAt)
       if receiving, gate.sawExpectedMotion, !elapsedStarted {
@@ -921,11 +933,17 @@ private actor WholeTapeEvidence {
             catch { noteAccountingFailure(error) }
           }
           guard !observation.controlLockedOut, observation.transportFailure == nil, observation.route == route, slowTrial == nil || observation.singleTransportObservation else {
+            live.invalidateTransportStatus()
             throw JobError.attention("STOP observation uncertain")
           }
+          let stopObservedAt = DispatchTime.now().uptimeNanoseconds
+          live.observeTransportReport(
+            observation.validatedTransportState,
+            route: route,
+            atUptimeNanoseconds: stopObservedAt)
           let decision = stopped.observe(response: observation.validatedTransportState,
             route: "stop-confirmation", receipt: observation.receiptURL.path,
-            uptimeNanoseconds: DispatchTime.now().uptimeNanoseconds)
+            uptimeNanoseconds: stopObservedAt)
           stopObservations += 1
           if observation.validatedTransportState == [0x0c,0x20,0xc4,0x60], !firstStableStopRecorded {
             firstStableStopRecorded = true
@@ -953,6 +971,7 @@ private actor WholeTapeEvidence {
           try await Task.sleep(for: TapeStopPollingPolicy.interval(afterObservation: stopObservations))
         }
       } catch {
+        live.invalidateTransportStatus()
         needsAttention = true
         status = "Software STOP could not be confirmed. Use physical STOP, then click Finish receiving. Raw receive remains armed if available."
         while !physicalStopConfirmed { try? await Task.sleep(for: .milliseconds(250)) }
