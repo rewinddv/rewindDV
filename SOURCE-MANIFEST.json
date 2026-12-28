@@ -1,12 +1,12 @@
 {
   "schema_version": 1,
-  "source_revision": "338a2b443ec92680e2208180f7538c8a32c9922a",
+  "source_revision": "d4deaf42427388eb0c9c18dda32d3eb6664f8922",
   "files": [
     {
       "path": "ACKNOWLEDGMENTS.md",
       "mode": "100644",
-      "git_blob": "1965917de21699c622a3116e1934ee16db9f47ee",
-      "sha256": "c7bb9c676aa78d9180d3421c9ce178f9f6cba0f8b81a698ed6bb94b6bdeeee5a"
+      "git_blob": "9eaeb6b63058a4745374fc6d9ff96c58d4b345cd",
+      "sha256": "1e044cc1986c9195378b0508931dccfd306e26413b88f3ee676de3733761d745"
     },
     {
       "path": "ASFWDriver/ASFWDriver.cpp",
@@ -4385,8 +4385,8 @@
     {
       "path": "Foundation/Config/AlphaVersion.txt",
       "mode": "100644",
-      "git_blob": "a2e1aa9d93783b851f12acfa54541d83fa9aa1e5",
-      "sha256": "246a6387221ae9ed8e7b362df6959a816c0a2a1e8f98481beec0cecfe3976486"
+      "git_blob": "baec65a93d34a19e86e30fc3895285462555d563",
+      "sha256": "5f30f682ec06500cbc89e949d22b27383646e8e7004b8714841c793a41ce8aec"
     },
     {
       "path": "Foundation/Config/App.entitlements",
@@ -4433,8 +4433,8 @@
     {
       "path": "Foundation/Config/IdentityHistory.json",
       "mode": "100644",
-      "git_blob": "2ce385511aa3b4879d6f5d810e98f42918a4a655",
-      "sha256": "5fcb92bb0113c80351cddb3759378c90dddf3aecc94ed66f27d94155aa58fd7a"
+      "git_blob": "a79b37093524301753ef0cf2cf0978a0abc125b3",
+      "sha256": "e00d18122867d955ea2dcf19c31f05cc10140df4b569387bdbd2c1b5c03ebd16"
     },
     {
       "path": "Foundation/Config/OfflineApp.entitlements",
@@ -4451,14 +4451,14 @@
     {
       "path": "Foundation/Config/ProductIdentity.json",
       "mode": "100644",
-      "git_blob": "1dbe60a74e08745191989e5e2eaedb99b689487a",
-      "sha256": "c31fdb344ecb29eea033a949c50f09c139186f4335403ef21f05a2682ef27a04"
+      "git_blob": "a42d13e48cfb4d7ce8f46e86ec20f5cc6a477e8b",
+      "sha256": "e9bafbadd02ed6b72c7173a705fb4e29c831715813801148ab3cebde85e9513b"
     },
     {
       "path": "Foundation/Config/ProductIdentity.xcconfig",
       "mode": "100644",
-      "git_blob": "5952ea5d2ddf24553df632bf5546711a6a23a52d",
-      "sha256": "5c25998b14e83e12dd5cac8ea0746924eafae115ec9087d3643b78e74f0d394d"
+      "git_blob": "7d5357986ff4095f0e6bd1fd8b1cbbaa154c3625",
+      "sha256": "f06e4132a13e1eb2263844d46a9de2f6a3bbbf5416050217d6539a594b9297dd"
     },
     {
       "path": "Foundation/DEVELOPMENT.md",
@@ -5225,8 +5225,8 @@
     {
       "path": "Foundation/Sources/RewindDVMonitorCore/ProductIdentity.swift",
       "mode": "100644",
-      "git_blob": "70fcdd122c8fae9878723d027571a921cf3701c7",
-      "sha256": "eeee5155e7170644ba908cbaf3fc04a4b2d00f2779d2dfdac304786d04858298"
+      "git_blob": "051287ee5dae14533e07d1a9a8f60cb510f9f345",
+      "sha256": "5144fb6b54f17ff9925ba665a309e233b9c98f9b8b0f7f89abd16ad30df269f1"
     },
     {
       "path": "Foundation/Sources/RewindDVMonitorCore/ReceiveMediaFormatEvidence.swift",
@@ -5669,8 +5669,8 @@
     {
       "path": "Foundation/Tests/RewindDVMonitorCoreTests/ProductIdentityTests.swift",
       "mode": "100644",
-      "git_blob": "ca3292b0775fb557d4b184dd65b26047ca2b1922",
-      "sha256": "53beb7e6e584d16ad383d9b7e935f7f926d87db8b4131e47e16a85a4673dc53f"
+      "git_blob": "c7400003de75a99ab97eb1b6df737769381ee13f",
+      "sha256": "7f302e9a04b7494d992fe58b4f190fad8965d13aa26b21fae3da4a322b1e3008"
     },
     {
       "path": "Foundation/Tests/RewindDVMonitorCoreTests/ReceiveMediaFormatEvidenceTests.swift",
@@ -6245,8 +6245,8 @@
     {
       "path": "Foundation/Tools/test-command-cli.py",
       "mode": "100644",
-      "git_blob": "958791a2ae0595ba6f3330108f31b9cd966e2642",
-      "sha256": "74ec973819dd27e071d374fd0cbe7e3a9bf46998f66d49d1e31e3a1a8be668ad"
+      "git_blob": "09014a1406ebe2d06236782d07ebfebffb11341a",
+      "sha256": "4b25f0195c78ad883859c6480e7a25c0ae87b411cc91e0613f159d02ca81fba0"
     },
     {
       "path": "Foundation/Tools/test-developer-id-verification.py",
@@ -6263,8 +6263,8 @@
     {
       "path": "Foundation/Tools/test-product-identity.py",
       "mode": "100644",
-      "git_blob": "5d3a1cfd8caba7e2980a4dc82e7eaade5fcb2e70",
-      "sha256": "59d13b4edc793333e131384024ea6671a6a3f0c6828e9ec629c5552233160b34"
+      "git_blob": "7b462e6772ff15e34395b78872c06eea80d376f0",
+      "sha256": "ec2fa630050a2f8e1ed0ae97ea2d5807bcdc693550a3faa4ec522a855b653fff"
     },
     {
       "path": "Foundation/Tools/test-signature-comparison.rb",

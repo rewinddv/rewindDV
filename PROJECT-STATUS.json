@@ -1,12 +1,12 @@
 {
   "schema_version": 1,
   "development": {
-    "application_version": "0.1.27",
+    "application_version": "0.1.28",
     "driver_build": 207,
-    "source_revision": "338a2b443ec92680e2208180f7538c8a32c9922a",
-    "state": "Reviewed development adds Ayo Osonowo\u2019s live transport and receive status and interrupted-flight recovery handoff. Offline verification only. The signed Beta 0.1.27 download predates these changes.",
-    "updated_utc": "2026-12-28T21:54:14.385274+00:00",
-    "application_build": 217,
+    "source_revision": "d4deaf42427388eb0c9c18dda32d3eb6664f8922",
+    "state": "Reviewed Beta 0.1.28 development includes Ayo Osonowo\u2019s live status indicator and interrupted-flight recovery handoff. App218 retains the signed Driver207 from 0.1.27. Physical testing remains pending.",
+    "updated_utc": "2026-12-28T22:23:39.803452+00:00",
+    "application_build": 218,
     "release_channel": "beta"
   },
   "public_release": {
