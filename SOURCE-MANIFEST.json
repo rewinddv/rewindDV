@@ -1,6 +1,6 @@
 {
   "schema_version": 1,
-  "source_revision": "bf5f5572192359ef194281ed230caf1e803c4cee",
+  "source_revision": "338a2b443ec92680e2208180f7538c8a32c9922a",
   "files": [
     {
       "path": "ACKNOWLEDGMENTS.md",
@@ -4109,8 +4109,8 @@
     {
       "path": "Foundation/App/ForensicPrefixView.swift",
       "mode": "100644",
-      "git_blob": "c32e276b43a4b17667707dfca1e4420794395503",
-      "sha256": "68a983df786078a10f73f8f23697d227eea832462b6b397879442d1f8136e521"
+      "git_blob": "6eac3301f8053d67dcbacfd474f0798dfc01d3b1",
+      "sha256": "c4c02c0f2f2ef4807a2a863182bb0b4050f190de5f20ca80a3e56b6fa71d44e3"
     },
     {
       "path": "Foundation/App/GentleRecoveryView.swift",
@@ -4313,14 +4313,14 @@
     {
       "path": "Foundation/App/RewindDVApp.swift",
       "mode": "100644",
-      "git_blob": "4dd455549addfc93ccab4a837b2867bba825830b",
-      "sha256": "c3bf82279cf1bf767b3ff54c02c5b0291feaa3e11195a7d236d636f864fd0b9d"
+      "git_blob": "635b81258192ee49b58c6acc923c6a189cb71410",
+      "sha256": "84b9abefcc62e7f1415ebfa312a23ee0d9eca1f8a0ded742ae9bce7fd4d3f878"
     },
     {
       "path": "Foundation/App/RewindDVSection.swift",
       "mode": "100644",
-      "git_blob": "e80bee695ed23586ad0376a4ab0c84f1d869cfc2",
-      "sha256": "ec66add080ce93e5e50f57f050ef1d7d26f4d31f15f84a5800abef465fd5675a"
+      "git_blob": "735860fafcb7119a71b39d7ef8731b0555574d60",
+      "sha256": "94f9e8e1facd2d1b8b27dc8b2bf106572983b7ba9ee1faec7262579918d8cf25"
     },
     {
       "path": "Foundation/App/SpeedWorkspace.swift",
@@ -4355,14 +4355,14 @@
     {
       "path": "Foundation/App/UnifiedMonitorWorkspace.swift",
       "mode": "100644",
-      "git_blob": "531252d3a3c5d5278303f59b045a6d7d97a58b2f",
-      "sha256": "8f93a1ea8f94972a209983d2cfc5c8fecdd97221ca09dace67992d350677e609"
+      "git_blob": "d440190e2ce2d39279043504a7177b797941745a",
+      "sha256": "b9af029fbc0a0886e53790e190b150cd81b298279c0a4041e533625415c7ca25"
     },
     {
       "path": "Foundation/App/WholeTapeCaptureModel.swift",
       "mode": "100644",
-      "git_blob": "3237ea1e6bc9da350d29b9383410de94e453c50a",
-      "sha256": "b24812a7df8cbadf65e6afa9bbf6e90c7709769b17c2684c43d77529e4b3f4fc"
+      "git_blob": "89fda00d3285623f4dc049677d34968dc6116af0",
+      "sha256": "0617c1475a52ec96e7190c37520ca26ab1071cafa06e2ddba5b47cb7743248b8"
     },
     {
       "path": "Foundation/App/WindStopObserver.swift",
@@ -4859,8 +4859,8 @@
     {
       "path": "Foundation/Sources/RewindDVArchiveCore/DVForensicPrefix.swift",
       "mode": "100644",
-      "git_blob": "598d0df5434740f02273f1310fe71e81e90f6be1",
-      "sha256": "35f87c565af764bf4579d82e024c9cbf9c91a825cd9d403ee56ae36b065dd212"
+      "git_blob": "516d7e81d996bc0500d1ce3a1113dcde461adfe1",
+      "sha256": "2b3c6819895581bc3068c0795eb10a3555e2791c746ddabf3f03399a39d93601"
     },
     {
       "path": "Foundation/Sources/RewindDVArchiveCore/DVFrameForensics.swift",
@@ -5297,8 +5297,8 @@
     {
       "path": "Foundation/Tests/RewindDVArchiveCoreTests/DVForensicPrefixTests.swift",
       "mode": "100644",
-      "git_blob": "710de3662e48650c1cb04289dfc9198f409357a9",
-      "sha256": "658d753c71ecf576e0f80f1850b61e7ea7b5195d21d63b6d4e12455c345b6280"
+      "git_blob": "9c508f11d9437cfe2bc1107fdccfd49db6d502b1",
+      "sha256": "1cd02b40b0b420dbef9ec71472370d78c0bd5b8f4e722be552b9008303251c1f"
     },
     {
       "path": "Foundation/Tests/RewindDVArchiveCoreTests/DVFrameForensicsTests.swift",

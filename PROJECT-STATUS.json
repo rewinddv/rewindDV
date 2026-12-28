@@ -3,9 +3,9 @@
   "development": {
     "application_version": "0.1.27",
     "driver_build": 207,
-    "source_revision": "bf5f5572192359ef194281ed230caf1e803c4cee",
-    "state": "Reviewed development adds Ayo Osonowo\u2019s live transport and receive indicator. Offline verification only. The signed Beta 0.1.27 download predates this change.",
-    "updated_utc": "2026-12-28T21:51:24.626986+00:00",
+    "source_revision": "338a2b443ec92680e2208180f7538c8a32c9922a",
+    "state": "Reviewed development adds Ayo Osonowo\u2019s live transport and receive status and interrupted-flight recovery handoff. Offline verification only. The signed Beta 0.1.27 download predates these changes.",
+    "updated_utc": "2026-12-28T21:54:14.385274+00:00",
     "application_build": 217,
     "release_channel": "beta"
   },

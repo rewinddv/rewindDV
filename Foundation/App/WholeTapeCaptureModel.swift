@@ -264,6 +264,7 @@ private actor WholeTapeEvidence {
   @Published private(set) var active = false
   @Published private(set) var status = "Rewind → receive before PLAY → capture through gaps → observed stop → verify."
   @Published private(set) var evidenceURL: URL?
+  private(set) var destinationAccessRoot: URL?
   @Published private(set) var needsAttention = false
   @Published private(set) var notificationStatus = ""
   @Published var notifyWhenFinished = true
@@ -335,6 +336,7 @@ private actor WholeTapeEvidence {
     active = true; needsAttention = false; stopRequested = false; finalizing = false
     stopRequestedUptime = nil
     physicalStopConfirmed = false; receiverPrepared = false; evidenceURL = nil
+    destinationAccessRoot = destination
     resetRecoveryCount = 0; progressRecorded = false
     motionMayPersist = false
     accountingFailure = nil
