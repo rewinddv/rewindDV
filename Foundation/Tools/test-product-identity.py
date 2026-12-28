@@ -65,7 +65,9 @@ class IdentityTests(unittest.TestCase):
     def test_components_not_interchanged(self):
         self.assertEqual(p.validate(BASE,HISTORY),BASE)
         with self.assertRaises(ValueError): p.validate(dict(EXPECTED,app_build=198,driver_build=195),HISTORY)
-    def test_current_source(self): self.assertEqual(p.check(),EXPECTED)
+    def test_current_source(self):
+        current = json.loads((p.ROOT / p.CONFIG / 'ProductIdentity.json').read_text())
+        self.assertEqual(p.check(), current)
     def test_same_identity_changed_bytes(self):
         a = {'identity':EXPECTED, 'executables_sha256':{'app':'a','driver':'b'}}
         b = copy.deepcopy(a); b['executables_sha256']['driver']='c'
@@ -107,7 +109,8 @@ class IdentityTests(unittest.TestCase):
             root=Path(tmp);(root/p.CONFIG).mkdir(parents=True)
             for name in ['ProductIdentity.json','IdentityHistory.json']:
                 (root/p.CONFIG/name).write_bytes((p.ROOT/p.CONFIG/name).read_bytes())
-            for path,content in p.generated(EXPECTED).items():
+            current = json.loads((root / p.CONFIG / 'ProductIdentity.json').read_text())
+            for path,content in p.generated(current).items():
                 (root/path).parent.mkdir(parents=True,exist_ok=True);(root/path).write_text(content)
             (root/'Foundation/RewindDV.xcodeproj').mkdir();(root/'Foundation/RewindDV.xcodeproj/project.pbxproj').write_text((p.ROOT/'Foundation/RewindDV.xcodeproj/project.pbxproj').read_text())
             p.check(root)

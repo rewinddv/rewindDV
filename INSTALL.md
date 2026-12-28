@@ -25,10 +25,13 @@ floor is macOS 26. Broader OS/deck qualification remains open.
 3. Saved-file playback, metadata, Surgery and offline review need no driver
    activation. Open source files through the native chooser to grant access for
    the current sandbox session; originals remain read-only.
-4. For the supported FireWire controller, use Diagnostics → Activate Driver…
-   and approve the normal macOS Driver Extensions prompt. If requested, find it
-   in System Settings → General → Login Items & Extensions. Authenticate
-   locally. Follow a requested restart; do not attempt a live unload workaround.
+4. Check the required driver build in Diagnostics. Beta 0.1.28 retains the
+   signed Driver207 bundle from Beta 0.1.27. If Driver207 is already active,
+   the app update needs no driver activation. For a new installation with
+   the supported controller, use Diagnostics → Activate Driver… and approve
+   the normal macOS Driver Extensions prompt. If requested, find it under
+   System Settings → General → Login Items & Extensions. Authenticate
+   locally and follow any requested restart.
 5. Verify that Diagnostics reports the required driver build and readiness
    before any separately supervised deck/capture test. The approved PCI match
    is `0x590111C1` (vendor `11c1`, device `5901`). This grant is not general

@@ -3,17 +3,27 @@ import Testing
 @testable import RewindDVMonitorCore
 
 @Test func canonicalHostMetadataFailsClosedOnComponentMismatch() {
-  let info: [String: Any] = ["CFBundleShortVersionString":"0.1.27", "CFBundleVersion":"217",
-    "RewindDVProductVersion":"0.1.27", "RewindDVReleaseChannel":"beta", "RewindDVRequiredDriverBuild":"207", "RewindDVRequiredDriverVersion":"0.1.27"]
+  let info = [
+    "CFBundleShortVersionString": ProductIdentity.version,
+    "CFBundleVersion": ProductIdentity.appBuild,
+    "RewindDVProductVersion": ProductIdentity.version,
+    "RewindDVReleaseChannel": ProductIdentity.channel,
+    "RewindDVRequiredDriverBuild": ProductIdentity.driverBuild,
+    "RewindDVRequiredDriverVersion": ProductIdentity.driverVersion,
+  ]
   #expect(ProductIdentity.matchesHost(info))
-  for (key, bad) in [("CFBundleVersion","190"), ("RewindDVRequiredDriverBuild","194"),
-    ("RewindDVRequiredDriverVersion","0.1.10"),
-    ("CFBundleShortVersionString","0.1.0"), ("RewindDVReleaseChannel","alpha")] {
-    var changed = info; changed[key] = bad
+  for (key, expected) in info {
+    var changed = info
+    changed[key] = expected + "-different"
     #expect(!ProductIdentity.matchesHost(changed))
     changed.removeValue(forKey: key)
     #expect(!ProductIdentity.matchesHost(changed))
   }
-  #expect(ProductIdentity.display == "rewindDV 0.1.27 (Beta)")
+  #expect(ProductIdentity.display == "rewindDV \(ProductIdentity.version) (\(ProductIdentity.channel.capitalized))")
+  if ProductIdentity.version != ProductIdentity.driverVersion {
+    var relabeledDriver = info
+    relabeledDriver["RewindDVRequiredDriverVersion"] = ProductIdentity.version
+    #expect(!ProductIdentity.matchesHost(relabeledDriver))
+  }
   #expect(ProductIdentity.appBuild != ProductIdentity.driverBuild)
 }

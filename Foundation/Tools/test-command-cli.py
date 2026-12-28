@@ -8,15 +8,20 @@ import tempfile
 
 root = Path(__file__).resolve().parents[2]
 env = os.environ.copy()
+identity = json.loads((root / 'Foundation/Config/ProductIdentity.json').read_text())
+version = identity['product_version']
+label = identity['channel'].capitalize()
+app_build = identity['app_build']
+driver_build = identity['driver_build']
 with tempfile.TemporaryDirectory(prefix='rewinddv-cli-regression-') as tmp:
     catalog = {}
     for name, flag, expected in [('full', [], 78), ('offline', ['-D', 'REWINDDV_OFFLINE_DISTRIBUTION'], 64)]:
         exe = str(Path(tmp) / name)
         subprocess.run(['xcrun','swiftc','-parse-as-library','-O',*flag,
                         str(root/'Foundation/Tools/RewindDVCommandCLI/main.swift'),str(root/'Foundation/Sources/RewindDVMonitorCore/ProductIdentity.swift'),'-o',exe], env=env,check=True)
-        assert subprocess.check_output([exe, '--version'], text=True).strip() == 'rewindDV 0.1.27 (Beta) · App 217 · Driver 207'
+        assert subprocess.check_output([exe, '--version'], text=True).strip() == f"rewindDV {version} ({label}) · App {app_build} · Driver {driver_build}"
         identity_response = subprocess.run([exe, 'mcp'], input=json.dumps({'jsonrpc':'2.0','id':0,'method':'initialize'})+'\n', text=True, capture_output=True, check=True)
-        assert json.loads(identity_response.stdout)['result']['serverInfo']['version'] == '0.1.27'
+        assert json.loads(identity_response.stdout)['result']['serverInfo']['version'] == version
         response = subprocess.run([exe,'mcp'], input=json.dumps({'jsonrpc':'2.0','id':1,'method':'tools/list'})+'\n',
                                   text=True,capture_output=True,check=True)
         tools = json.loads(response.stdout)['result']['tools']
