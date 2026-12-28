@@ -9,7 +9,7 @@ import RewindDVArchiveCore
 /// Privacy and evidence boundary: this type accepts only explicitly allowlisted
 /// metadata, typed readiness assessments, observed payload/frame format facts,
 /// and numeric/boolean verification counters. It never accepts file paths,
-/// URLs, GUIDs, raw Config ROM device strings, SHA-256 capture hashes, raw
+/// arbitrary URLs, GUIDs, raw Config ROM device strings, SHA-256 capture hashes, raw
 /// wire bytes, or free-form diagnostic logs. Unobserved values always render as
 /// `unknown`, and the privacy attestation checkbox always remains unchecked.
 public enum SanitizedCompatibilityReport {
@@ -133,10 +133,8 @@ public enum SanitizedCompatibilityReport {
           dvSystem: system,
           conflictingDVSystems: conflicting)
       case .mixedDVAndMPEGClaim(let system, let conflicting):
-        return Self.mixedDisplayText(
-          secondFormat: "MPEG",
-          dvSystem: system,
-          conflictingDVSystems: conflicting)
+        let dv = Self.dv(system: system, conflictingSystems: conflicting)
+        return dv.displayText + ". Additional unverified MPEG claim (invalid geometry)."
       }
     }
 
@@ -243,6 +241,8 @@ public enum SanitizedCompatibilityReport {
     public let oversizedPackets: UInt64
     public let rawTransportGapEvents: UInt64
     public let rejectedPreservedPackets: UInt64
+    public let leadingSourceFragments: UInt64
+    public let discardedSourceFragments: UInt64
     public let cipDBCDiscontinuities: UInt64
     public let transportSyncByteErrors: UInt64
     public let transportErrorIndicatorPackets: UInt64
@@ -263,6 +263,8 @@ public enum SanitizedCompatibilityReport {
       oversizedPackets: UInt64,
       rawTransportGapEvents: UInt64,
       rejectedPreservedPackets: UInt64,
+      leadingSourceFragments: UInt64,
+      discardedSourceFragments: UInt64,
       cipDBCDiscontinuities: UInt64,
       transportSyncByteErrors: UInt64,
       transportErrorIndicatorPackets: UInt64,
@@ -282,6 +284,8 @@ public enum SanitizedCompatibilityReport {
       self.oversizedPackets = oversizedPackets
       self.rawTransportGapEvents = rawTransportGapEvents
       self.rejectedPreservedPackets = rejectedPreservedPackets
+      self.leadingSourceFragments = leadingSourceFragments
+      self.discardedSourceFragments = discardedSourceFragments
       self.cipDBCDiscontinuities = cipDBCDiscontinuities
       self.transportSyncByteErrors = transportSyncByteErrors
       self.transportErrorIndicatorPackets = transportErrorIndicatorPackets
@@ -304,6 +308,8 @@ public enum SanitizedCompatibilityReport {
         oversizedPackets: verification.oversizedPackets,
         rawTransportGapEvents: verification.rawTransportGapEvents,
         rejectedPreservedPackets: verification.transportSummary.rejectedPreservedPackets,
+        leadingSourceFragments: verification.transportSummary.leadingSourceFragments,
+        discardedSourceFragments: verification.transportSummary.discardedSourceFragments,
         cipDBCDiscontinuities: verification.transportSummary.CIPDBCDiscontinuities,
         transportSyncByteErrors: verification.transportSummary.transportSyncByteErrors,
         transportErrorIndicatorPackets: verification.transportSummary.transportErrorIndicatorPackets,
@@ -327,30 +333,35 @@ public enum SanitizedCompatibilityReport {
     public let completeDVFrames: UInt64?
     public let knownDroppedPackets: UInt64?
     public let oversizedPackets: UInt64?
-    public let cipDiscontinuities: UInt64?
+    public let dvAssemblerContinuityBreaks: UInt64?
     public let incompleteFrames: UInt64?
     public let rejectedPackets: UInt64?
-    public let busResetObserved: Bool
+    public let busResetObserved: Bool?
 
     public init(
       ingestRequested: Bool = true,
+      mediaFormat: ObservedMediaFormat = .unobserved,
       packetsSeen: UInt64? = nil,
       completeDVFrames: UInt64? = nil,
       knownDroppedPackets: UInt64? = nil,
       oversizedPackets: UInt64? = nil,
-      cipDiscontinuities: UInt64? = nil,
+      dvAssemblerContinuityBreaks: UInt64? = nil,
       incompleteFrames: UInt64? = nil,
       rejectedPackets: UInt64? = nil,
-      busResetObserved: Bool = false
+      busResetObserved: Bool? = nil
     ) {
+      // MPEG claims bypass the DV assembler. Its counters cannot describe an
+      // HDV, mixed or unidentified session, even when the final values are zero.
+      let dvOnly: Bool
+      if case .dv = mediaFormat { dvOnly = true } else { dvOnly = false }
       self.ingestRequested = ingestRequested
       self.packetsSeen = packetsSeen
-      self.completeDVFrames = completeDVFrames
+      self.completeDVFrames = dvOnly ? completeDVFrames : nil
       self.knownDroppedPackets = knownDroppedPackets
       self.oversizedPackets = oversizedPackets
-      self.cipDiscontinuities = cipDiscontinuities
-      self.incompleteFrames = incompleteFrames
-      self.rejectedPackets = rejectedPackets
+      self.dvAssemblerContinuityBreaks = dvOnly ? dvAssemblerContinuityBreaks : nil
+      self.incompleteFrames = dvOnly ? incompleteFrames : nil
+      self.rejectedPackets = dvOnly ? rejectedPackets : nil
       self.busResetObserved = busResetObserved
     }
   }
@@ -395,6 +406,8 @@ public enum SanitizedCompatibilityReport {
           "oversizedPackets=\(c.oversizedPackets)",
           "rawTransportGapEvents=\(c.rawTransportGapEvents)",
           "rejectedPreservedPackets=\(c.rejectedPreservedPackets)",
+          "leadingSourceFragments=\(c.leadingSourceFragments)",
+          "discardedSourceFragments=\(c.discardedSourceFragments)",
           "CIPDBCDiscontinuities=\(c.cipDBCDiscontinuities)",
           "transportSyncByteErrors=\(c.transportSyncByteErrors)",
           "transportErrorIndicatorPackets=\(c.transportErrorIndicatorPackets)",
@@ -416,10 +429,10 @@ public enum SanitizedCompatibilityReport {
           "completeDVFrames=\(Self.optionalCount(c.completeDVFrames))",
           "knownDroppedPackets=\(Self.optionalCount(c.knownDroppedPackets))",
           "oversizedPackets=\(Self.optionalCount(c.oversizedPackets))",
-          "CIPDiscontinuities=\(Self.optionalCount(c.cipDiscontinuities))",
+          "dvAssemblerContinuityBreaks=\(Self.optionalCount(c.dvAssemblerContinuityBreaks))",
           "incompleteFrames=\(Self.optionalCount(c.incompleteFrames))",
           "rejectedPackets=\(Self.optionalCount(c.rejectedPackets))",
-          "busResetObserved=\(Self.boolText(c.busResetObserved))",
+          "busResetObserved=\(c.busResetObserved.map(Self.boolText) ?? "unknown")",
         ]
         if c.ingestRequested {
           fields.append("offlineVerification=unknown")
@@ -492,63 +505,62 @@ public enum SanitizedCompatibilityReport {
     return value
   }
 
-  /// Accepts only an explicit, validated public release reference from bundle
-  /// metadata: a full 40-char lowercase hex commit SHA, a `source <40-hex>`
-  /// semicolon segment from ad-hoc candidate metadata, a canonical
-  /// `(alpha|beta)-X.Y.Z` tag, or its canonical GitHub release tag URL.
+  /// Accept exact release references and the two complete labels produced by
+  /// build_adhoc_candidate.py. A source token in arbitrary local text is ambiguous.
   public static func canonicalSourceReference(from metadata: String?) -> String {
-    guard let raw = metadata?.trimmingCharacters(in: .whitespacesAndNewlines),
-      !raw.isEmpty,
-      !raw.contains("\n"),
-      !raw.contains("\r")
-    else { return "unknown" }
-
-    if isFullLowercaseHexSHA(raw)
-      || isCanonicalReleaseTag(raw)
-      || isCanonicalReleaseURL(raw)
-      || isCanonicalCommitURL(raw) {
+    guard let raw = metadata, raw.utf8.count <= 192 else { return "unknown" }
+    if isFullLowercaseHexSHA(raw) || isCanonicalReleaseTag(raw)
+      || isCanonicalReleaseURL(raw) || isCanonicalCommitURL(raw) {
       return raw
     }
-
-    let segments = raw.split(separator: ";", omittingEmptySubsequences: false)
-    var matchedSHAs: Set<String> = []
-    for segment in segments {
-      let trimmed = segment.trimmingCharacters(in: .whitespaces)
-      if trimmed.hasPrefix("source ") {
-        let candidate = String(trimmed.dropFirst("source ".count))
-        guard isFullLowercaseHexSHA(candidate) else { return "unknown" }
-        matchedSHAs.insert(candidate)
-      }
+    let parts = raw.components(separatedBy: "; ")
+    guard parts.count == 3, parts[1].hasPrefix("source ") else { return "unknown" }
+    switch (parts[0], parts[2]) {
+    case ("Public ad-hoc engineering alpha", "hardware installation unqualified"),
+         ("Public offline-only ad-hoc engineering alpha", "no DriverKit activation or physical acquisition"):
+      let revision = String(parts[1].dropFirst("source ".count))
+      return isFullLowercaseHexSHA(revision) ? revision : "unknown"
+    default:
+      return "unknown"
     }
-    return matchedSHAs.count == 1 ? matchedSHAs.first! : "unknown"
   }
 
-  /// Allowlists single-line macOS `ProcessInfo.operatingSystemVersionString`
-  /// values (e.g. `Version 26.2 (Build 25C56)`), rejecting paths, hex tokens,
-  /// multiline input, and arbitrary device/host strings.
   public static func sanitizedOSVersion(_ raw: String?) -> String {
-    guard let trimmed = raw?.trimmingCharacters(in: .whitespacesAndNewlines),
-      trimmed.hasPrefix("Version "),
-      let firstAfterPrefix = trimmed.dropFirst("Version ".count).unicodeScalars.first,
-      firstAfterPrefix.value >= 48 && firstAfterPrefix.value <= 57,
-      trimmed.count <= 80,
-      !trimmed.contains("0x"),
-      !trimmed.contains("0X"),
-      trimmed.unicodeScalars.allSatisfy(isAllowedOSVersionScalar)
+    guard let raw, raw.utf8.count <= 64,
+      raw.wholeMatch(of: #/Version [0-9]{1,3}(?:\.[0-9]{1,3}){1,2} \(Build [0-9]{1,3}[A-Z][0-9]{1,6}[a-z]?\)/#) != nil
     else { return "unknown" }
-    return trimmed
+    return raw
   }
 
   public static func render(_ input: Input) -> String {
     let appVersion = sanitizedAppVersion(input.validatedAppVersion)
     let requiredText = input.requiredDriverBuild.flatMap { $0 > 0 ? "B\($0)" : nil } ?? "unknown"
-    let driverBuild = "required: \(requiredText); observed attached: \(input.observedDriverAttachment.displayText)"
-    let sourceReference = canonicalSourceReference(from: input.candidateRevisionMetadata)
+    let checkScope = input.observedDriverAttachment == .unobserved
+      ? "" : " (services visible at the last readiness check)"
+    let driverBuild = "required: \(requiredText); observed attached: \(input.observedDriverAttachment.displayText)\(checkScope)"
+    let reference = canonicalSourceReference(from: input.candidateRevisionMetadata)
+    let sourceReference: String
+    if reference == "unknown" {
+      sourceReference = "unknown"
+    } else if isFullLowercaseHexSHA(reference) || isCanonicalCommitURL(reference) {
+      sourceReference = reference + " (bundle metadata, confirm public revision before sharing)"
+    } else {
+      let tag = "\(ProductIdentity.channel)-\(ProductIdentity.version)"
+      sourceReference = reference == tag || reference.hasSuffix("/" + tag) ? reference : "unknown"
+    }
     let environment = input.hardwareDisabled ? "synthetic/offline (hardware disabled)" : "unknown"
     let macOSVersion = sanitizedOSVersion(input.macOSVersion)
+    // The preview may omit frames during backpressure or a terminal drain.
+    let previewScope: String
+    switch input.mediaFormat {
+    case .dv(.some, _), .mixedDVAndHDV(.some, _), .mixedDVAndMPEGClaim(.some, _):
+      previewScope = " (DV system based on previewed frames)"
+    default:
+      previewScope = ""
+    }
     let formatText: String
     if input.priorInterruptedSegments > 0, input.mediaFormat != .unobserved {
-      formatText = "\(input.mediaFormat.displayText); final continuation segment only (priorInterruptedSegments=\(input.priorInterruptedSegments))"
+      formatText = "\(input.mediaFormat.displayText); current continuation segment only (priorInterruptedSegments=\(input.priorInterruptedSegments))"
     } else {
       formatText = input.mediaFormat.displayText
     }
@@ -572,7 +584,7 @@ public enum SanitizedCompatibilityReport {
     - macOS version/build: \(macOSVersion)
     - Deck/camcorder manufacturer and model / output settings: unknown
     - FireWire adapter chain and controller topology (no unique device IDs): unknown
-    - Recorded format (DV / DVCAM / Digital8 / HDV), system mode (NTSC/PAL), SP/LP where applicable: \(formatText)
+    - Recorded format (DV / DVCAM / Digital8 / HDV), system mode (NTSC/PAL), SP/LP where applicable: \(formatText)\(previewScope)
     - Destination filesystem: unknown
     - Actual test duration / whole-tape or bounded test: unknown
     - Steps performed: unknown
@@ -607,10 +619,6 @@ public enum SanitizedCompatibilityReport {
       versionPart = text.dropFirst("alpha-".count)
     } else if text.hasPrefix("beta-") {
       versionPart = text.dropFirst("beta-".count)
-    } else if text.hasPrefix("rc-") {
-      versionPart = text.dropFirst("rc-".count)
-    } else if text.hasPrefix("v") {
-      versionPart = text.dropFirst(1)
     } else {
       return false
     }
@@ -636,16 +644,5 @@ public enum SanitizedCompatibilityReport {
     let prefix = "https://github.com/rewinddv/rewindDV/commit/"
     guard text.hasPrefix(prefix) else { return false }
     return isFullLowercaseHexSHA(String(text.dropFirst(prefix.count)))
-  }
-
-  private static func isAllowedOSVersionScalar(_ scalar: UnicodeScalar) -> Bool {
-    let v = scalar.value
-    return (v >= 48 && v <= 57) // 0-9
-      || (v >= 65 && v <= 90) // A-Z
-      || (v >= 97 && v <= 122) // a-z
-      || v == 32 // space
-      || v == 40 // (
-      || v == 41 // )
-      || v == 46 // .
   }
 }

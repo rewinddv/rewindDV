@@ -70,6 +70,7 @@ final class RewindDVModel: ObservableObject {
   private(set) var lastRefreshDate: Date?
   private(set) var refreshAttempts = 0
   private var refreshInFlight = false
+  private var attachmentGeneration = UUID()
   private(set) var latestDriverSnapshot: DriverSnapshot?
   private(set) var observedDriverAttachment: SanitizedCompatibilityReport.ObservedDriverAttachment = .unobserved
   @Published var handshakeFeedback = "Device information and capabilities will be read automatically."
@@ -419,24 +420,30 @@ final class RewindDVModel: ObservableObject {
   }
 
   func refreshDriver() {
-    guard Bundle.main.object(forInfoDictionaryKey: "RewindDVOfflineOnly") as? Bool != true else {
+    guard !RewindDVRuntimeOptions.hardwareDisabled else {
       observedDriverAttachment = .unobserved
       detail = "Offline-only distribution: driver discovery and hardware acquisition are unavailable."
       return
     }
     guard !refreshInFlight, !isBusy, !wholeTapeActive, !externalTransportObservationActive,
       !controlLockedOut, !requiresSupervisedStop else { return }
+    let generation = attachmentGeneration
     refreshAttempts += 1
     refreshInFlight = true
     Self.readinessLog.debug("refresh_started attempt=\(self.refreshAttempts)")
     Task {
-      defer { refreshInFlight = false; lastRefreshDate = Date() }
+      defer {
+        refreshInFlight = false
+        if generation == attachmentGeneration { lastRefreshDate = Date() }
+      }
+      guard generation == attachmentGeneration else { return }
       do {
         let previousRoute = selectedRoute
         let snapshot = try await bridge.refresh()
         // A foreground operation may have started while this actor hop was
         // outstanding. Never publish its preceding snapshot over that operation.
-        guard !isBusy, !controlLockedOut, !requiresSupervisedStop else { return }
+        guard generation == attachmentGeneration, !isBusy, !controlLockedOut,
+          !requiresSupervisedStop else { return }
         latestDriverSnapshot = snapshot
         observedDriverAttachment = Self.driverAttachment(
           for: DriverBuildAssessment.exact,
@@ -467,7 +474,8 @@ final class RewindDVModel: ObservableObject {
         defer { isBusy = false }
         await automaticDeviceHandshake()
       } catch {
-        guard !isBusy, !controlLockedOut, !requiresSupervisedStop else { return }
+        guard generation == attachmentGeneration, !isBusy, !controlLockedOut,
+          !requiresSupervisedStop else { return }
         latestDriverSnapshot = nil
         observedDriverAttachment = Self.driverAttachment(
           for: error,
@@ -504,7 +512,7 @@ final class RewindDVModel: ObservableObject {
     return .from(assessment: mapped, requiredBuild: requiredBuild)
   }
 
-  private static func driverAttachment(
+  static func driverAttachment(
     for error: Error,
     requiredBuild: UInt64?
   ) -> SanitizedCompatibilityReport.ObservedDriverAttachment {
@@ -518,7 +526,8 @@ final class RewindDVModel: ObservableObject {
       return driverAttachment(for: .differentBuilds(builds), requiredBuild: requiredBuild)
     case .ambiguousRequiredBuildServices(let count):
       return driverAttachment(for: .ambiguous(count), requiredBuild: requiredBuild)
-    case .offlineDistribution, .requiredDriverIdentityUnavailable, .registryIdentityMismatch,
+    case .offlineDistribution, .requiredDriverIdentityUnavailable, .serviceEnumerationFailed,
+      .registryIdentityMismatch,
       .openFailed, .callFailed, .malformedReply, .deckNotFresh, .operatorArmRequired,
       .commandAlreadyInFlight, .permanentSessionLockout, .receiptUnavailable:
       return driverAttachment(for: nil as DriverBuildAssessment?, requiredBuild: requiredBuild)
@@ -526,6 +535,8 @@ final class RewindDVModel: ObservableObject {
   }
 
   func invalidateDriverAttachmentObservation() {
+    // A suspended readiness check may finish after a replacement starts.
+    attachmentGeneration = UUID()
     observedDriverAttachment = .unobserved
   }
 
@@ -551,18 +562,19 @@ final class RewindDVModel: ObservableObject {
     } else if live.completedPostDrainStatistics {
       verificationSummary = .unverifiedReceiveSession(.init(
         ingestRequested: live.ingestRequested,
+        mediaFormat: mediaFormat,
         packetsSeen: live.packetsSeen,
         completeDVFrames: live.completeFrames,
         knownDroppedPackets: live.knownDroppedPackets,
         oversizedPackets: live.oversizedPackets,
-        cipDiscontinuities: live.continuityBreaks,
+        dvAssemblerContinuityBreaks: live.continuityBreaks,
         incompleteFrames: live.incompleteFrames,
         rejectedPackets: live.rejectedPackets,
         busResetObserved: live.busResetObserved))
     } else {
       verificationSummary = .unverifiedReceiveSession(.init(
         ingestRequested: live.ingestRequested,
-        busResetObserved: live.busResetObserved))
+        busResetObserved: live.busResetObserved ? true : nil))
     }
     return SanitizedCompatibilityReport.render(.init(
       validatedAppVersion: SanitizedCompatibilityReport.validatedAppVersion(from: info),

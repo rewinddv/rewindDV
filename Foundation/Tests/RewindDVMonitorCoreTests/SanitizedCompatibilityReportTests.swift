@@ -160,6 +160,7 @@ private func makeInvalidGeometryMPEGClaimPacket(sourceNode: UInt8 = 1) -> Data {
     requiredDriverBuild: 207, observedDriverAttachment: ambiguousTwo))
   #expect(unknownRendered.contains("required: B207; observed attached: unknown"))
   #expect(absentRendered.contains("required: B207; observed attached: none attached"))
+  #expect(absentRendered.contains("services visible at the last readiness check"))
   #expect(ambiguousRendered.contains("required: B207; observed attached: B207 (ambiguous: 2 instances)"))
 }
 
@@ -187,8 +188,8 @@ private func makeInvalidGeometryMPEGClaimPacket(sourceNode: UInt8 = 1) -> Data {
       from: "Public ad-hoc engineering alpha; source \(sha); hardware installation unqualified") == sha)
   #expect(SanitizedCompatibilityReport.canonicalSourceReference(from: "beta-0.1.27") == "beta-0.1.27")
   #expect(SanitizedCompatibilityReport.canonicalSourceReference(from: "alpha-0.0.87") == "alpha-0.0.87")
-  #expect(SanitizedCompatibilityReport.canonicalSourceReference(from: "rc-1.0.0") == "rc-1.0.0")
-  #expect(SanitizedCompatibilityReport.canonicalSourceReference(from: "v1.0.0") == "v1.0.0")
+  #expect(SanitizedCompatibilityReport.canonicalSourceReference(from: "rc-1.0.0") == "unknown")
+  #expect(SanitizedCompatibilityReport.canonicalSourceReference(from: "v1.0.0") == "unknown")
   let releaseURL = "https://github.com/rewinddv/rewindDV/releases/tag/beta-0.1.27"
   #expect(SanitizedCompatibilityReport.canonicalSourceReference(from: releaseURL) == releaseURL)
   let commitURL = "https://github.com/rewinddv/rewindDV/commit/\(sha)"
@@ -293,7 +294,7 @@ private func makeInvalidGeometryMPEGClaimPacket(sourceNode: UInt8 = 1) -> Data {
   #expect(unavailable.displayText.contains("completeDVFrames=unknown"))
   #expect(unavailable.displayText.contains("knownDroppedPackets=unknown"))
   #expect(unavailable.displayText.contains("oversizedPackets=unknown"))
-  #expect(unavailable.displayText.contains("CIPDiscontinuities=unknown"))
+  #expect(unavailable.displayText.contains("dvAssemblerContinuityBreaks=unknown"))
   #expect(unavailable.displayText.contains("incompleteFrames=unknown"))
   #expect(unavailable.displayText.contains("rejectedPackets=unknown"))
   #expect(unavailable.displayText.contains("offlineVerification=unknown"))
@@ -301,11 +302,12 @@ private func makeInvalidGeometryMPEGClaimPacket(sourceNode: UInt8 = 1) -> Data {
 
   let measuredZero = SanitizedCompatibilityReport.ObservedVerificationSummary.unverifiedReceiveSession(
     .init(
+      mediaFormat: .dv(system: nil, conflictingSystems: false),
       packetsSeen: 1000,
       completeDVFrames: 0,
       knownDroppedPackets: 0,
       oversizedPackets: 0,
-      cipDiscontinuities: 0,
+      dvAssemblerContinuityBreaks: 0,
       incompleteFrames: 0,
       rejectedPackets: 0,
       busResetObserved: true))
@@ -318,11 +320,12 @@ private func makeInvalidGeometryMPEGClaimPacket(sourceNode: UInt8 = 1) -> Data {
   let monitorOnly = SanitizedCompatibilityReport.ObservedVerificationSummary.unverifiedReceiveSession(
     .init(
       ingestRequested: false,
+      mediaFormat: .dv(system: nil, conflictingSystems: false),
       packetsSeen: 900,
       completeDVFrames: 3,
       knownDroppedPackets: 0,
       oversizedPackets: 0,
-      cipDiscontinuities: 0,
+      dvAssemblerContinuityBreaks: 0,
       incompleteFrames: 0,
       rejectedPackets: 0,
       busResetObserved: false))
@@ -352,7 +355,8 @@ private func makeInvalidGeometryMPEGClaimPacket(sourceNode: UInt8 = 1) -> Data {
       nativeDVRereadVerified: true,
       finalAcknowledgementConfirmed: true)),
     priorInterruptedSegments: 1))
-  #expect(segmented.contains("final continuation segment only (priorInterruptedSegments=1)"))
+  #expect(segmented.contains("DV system based on previewed frames"))
+  #expect(segmented.contains("current continuation segment only (priorInterruptedSegments=1)"))
   #expect(segmented.contains("segmented continuation (priorInterruptedSegments=1; final segment only, earlier segments and reset-gap loss excluded): DV verification: completeDVFrames=500"))
 }
 
@@ -418,6 +422,11 @@ private func makeInvalidGeometryMPEGClaimPacket(sourceNode: UInt8 = 1) -> Data {
   #expect(dvRendered.contains("- Canonical release tag/URL or full public source commit: unknown"))
   #expect(dvRendered.contains("- macOS version/build: unknown"))
 
+  var assembler = HDVTransportAssembler()
+  _ = assembler.consumePreservedPacket(makeHDVPayloadPacket(), transferStatus: 0x11,
+    expectedSourceNode: 1, recordSequence: 1, rawPayloadByteOffset: 0)
+  let partial = assembler.finish().summary
+  #expect(partial.discardedSourceFragments == 1)
   let hdvVerification = HDVIngestVerification(
     schemaVersion: 1,
     transportPacketCount: 5000,
@@ -433,7 +442,7 @@ private func makeInvalidGeometryMPEGClaimPacket(sourceNode: UInt8 = 1) -> Data {
     oversizedPackets: 0,
     knownDroppedPackets: 0,
     rawTransportGapEvents: 0,
-    transportSummary: HDVTransportSummary(),
+    transportSummary: partial,
     diagnosticSample: [
       HDVTransportDiagnostic(
         kind: .rejectedPreservedPacket,
@@ -465,6 +474,8 @@ private func makeInvalidGeometryMPEGClaimPacket(sourceNode: UInt8 = 1) -> Data {
   #expect(hdvRendered.contains("HDV verification: transportPacketCount=5000"))
   #expect(hdvRendered.contains("exactLostTransportPacketCount=unknown"))
   #expect(hdvRendered.contains("nativeTSRereadVerified=yes"))
+  #expect(hdvRendered.contains("leadingSourceFragments=0"))
+  #expect(hdvRendered.contains("discardedSourceFragments=1"))
 
   for rendered in [dvRendered, hdvRendered] {
     for forbidden in [
@@ -474,4 +485,71 @@ private func makeInvalidGeometryMPEGClaimPacket(sourceNode: UInt8 = 1) -> Data {
       #expect(!rendered.contains(forbidden), "rendered report leaked forbidden token: \(forbidden)")
     }
   }
+}
+
+@Test func reportRejectsUnrecognizedMetadataAndMalformedOSValues() {
+  typealias Report = SanitizedCompatibilityReport
+  let sha = String(repeating: "a", count: 40)
+  for value in ["beta-0.1.28\n", "local; source \(sha); dirty",
+                "source \(sha)", "https://github.com/rewinddv/rewindDV/releases/tag/v1.0.0"] {
+    #expect(Report.canonicalSourceReference(from: value) == "unknown")
+  }
+  let current = "\(ProductIdentity.channel)-\(ProductIdentity.version)"
+  let currentReport = Report.render(.init(candidateRevisionMetadata: current))
+  #expect(currentReport.contains("source commit: " + current))
+  let wrong = Report.render(.init(candidateRevisionMetadata: "alpha-0.0.1"))
+  #expect(wrong.contains("source commit: unknown"))
+  #expect(Report.render(.init(candidateRevisionMetadata: sha)).contains("confirm public revision"))
+  let offline = "Public offline-only ad-hoc engineering alpha; source \(sha); no DriverKit activation or physical acquisition"
+  #expect(Report.canonicalSourceReference(from: offline) == sha)
+  for value in ["Version 27 My Mac", "Version 27.3 (Build 26C91) extra",
+                "Version 27.3 (Build 26C91)\n", "Version 27.３ (Build 26C91)", "Version 27.3 (Build Serial)"] {
+    #expect(Report.sanitizedOSVersion(value) == "unknown")
+  }
+  for value in ["Version 27.3.1 (Build 26C91)", "Version 26.2 (Build 25C56)", "Version 27.0 (Build 26A5001a)"] {
+    #expect(Report.sanitizedOSVersion(value) == value)
+  }
+}
+
+@Test func malformedMPEGClaimDoesNotEstablishASecondStream() {
+  var evidence = ReceiveMediaFormatEvidence()
+  evidence.observe(makeDVPayloadPacket(), transferStatus: 0x11, sourceNode: 1)
+  evidence.observe(makeInvalidGeometryMPEGClaimPacket(), transferStatus: 0x11, sourceNode: 1)
+  var elapsed = CaptureElapsedState()
+  elapsed.observeCompleteDVFrame(byteCount: 144_000)
+  let text = SanitizedCompatibilityReport.ObservedMediaFormat(
+    mediaFormats: evidence, captureElapsed: elapsed, hasReceiveSession: true).displayText
+  #expect(text.contains("PAL 625/50"))
+  #expect(text.contains("unverified MPEG claim"))
+  #expect(!text.contains("and MPEG CIP payloads observed"))
+}
+
+@Test func receiveCountsRequireProvenDVAndKeepFinalDriverCounters() {
+  typealias Report = SanitizedCompatibilityReport
+  let others: [Report.ObservedMediaFormat] = [
+    .unobserved, .hdv, .mixedDVAndHDV(dvSystem: nil, conflictingDVSystems: false),
+    .mixedDVAndMPEGClaim(dvSystem: .ntsc525_60, conflictingDVSystems: false),
+  ]
+  for ingest in [false, true] {
+    for media in others + [.dv(system: .pal625_50, conflictingSystems: false)] {
+      let text = Report.ObservedVerificationSummary.unverifiedReceiveSession(.init(
+        ingestRequested: ingest, mediaFormat: media, packetsSeen: 8, completeDVFrames: 0,
+        knownDroppedPackets: 0, oversizedPackets: 1, dvAssemblerContinuityBreaks: 2,
+        incompleteFrames: 0, rejectedPackets: 0, busResetObserved: false)).displayText
+      #expect(text.contains("packetsSeen=8"))
+      #expect(text.contains("knownDroppedPackets=0"))
+      #expect(text.contains("oversizedPackets=1"))
+      #expect(!text.contains("CIPDiscontinuities="))
+      if case .dv = media {
+        #expect(text.contains("dvAssemblerContinuityBreaks=2"))
+        #expect(text.contains("completeDVFrames=0"))
+      } else {
+        for field in ["completeDVFrames", "dvAssemblerContinuityBreaks", "incompleteFrames", "rejectedPackets"] {
+          #expect(text.contains(field + "=unknown"))
+        }
+      }
+    }
+  }
+  #expect(Report.ObservedVerificationSummary.unverifiedReceiveSession(.init())
+    .displayText.contains("busResetObserved=unknown"))
 }

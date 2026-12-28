@@ -158,14 +158,23 @@ struct AlphaDiagnosticsView: View {
 struct SanitizedCompatibilityReportView: View, Equatable {
   let reportMarkdown: String
   @State private var copiedMarkdown: String?
+  @State private var copyFailed = false
 
   nonisolated static func == (lhs: Self, rhs: Self) -> Bool {
     lhs.reportMarkdown == rhs.reportMarkdown
   }
 
-  static func copyToPasteboard(_ text: String, pasteboard: NSPasteboard = .general) {
+  #if REWINDDV_OFFLINE_REGRESSION
+  static var testWriter: ((String) -> Bool)?
+  #endif
+
+  static func copyToPasteboard(_ text: String, pasteboard: NSPasteboard? = nil) -> Bool {
+    #if REWINDDV_OFFLINE_REGRESSION
+    if pasteboard == nil, let testWriter { return testWriter(text) }
+    #endif
+    let pasteboard = pasteboard ?? .general
     pasteboard.clearContents()
-    pasteboard.setString(text, forType: .string)
+    return pasteboard.setString(text, forType: .string)
   }
 
   var body: some View {
@@ -189,20 +198,35 @@ struct SanitizedCompatibilityReportView: View, Equatable {
         .accessibilityIdentifier("compatibility-report-preview")
       HStack(spacing: 12) {
         Button("Copy Sanitized Report") {
-          Self.copyToPasteboard(reportMarkdown)
-          copiedMarkdown = reportMarkdown
+          let success = Self.copyToPasteboard(reportMarkdown)
+          copiedMarkdown = success ? reportMarkdown : nil
+          copyFailed = !success
         }
         .buttonStyle(.borderedProminent)
         .accessibilityIdentifier("copy-sanitized-compatibility-report")
-        if copiedMarkdown == reportMarkdown {
+        #if REWINDDV_OFFLINE_REGRESSION
+        .offlineHitRegion("copy-sanitized-compatibility-report")
+        #endif
+        if copyFailed {
+          Text("Could not copy the report. Try again or select the preview and copy it manually.")
+            .font(.caption)
+            .accessibilityIdentifier("compatibility-report-copy-failed")
+            #if REWINDDV_OFFLINE_REGRESSION
+            .offlineHitRegion("compatibility-report-copy-failed")
+            #endif
+        } else if copiedMarkdown == reportMarkdown {
           Text("Copied visible Markdown to clipboard. Review remaining unknown fields and confirm the privacy checkbox before posting.")
             .font(.caption)
             .foregroundStyle(.secondary)
             .accessibilityIdentifier("compatibility-report-copied-notice")
+            #if REWINDDV_OFFLINE_REGRESSION
+            .offlineHitRegion("compatibility-report-copied-notice")
+            #endif
         }
       }
     }
     .onChange(of: reportMarkdown) { _, updated in
+      copyFailed = false
       if copiedMarkdown != updated {
         copiedMarkdown = nil
       }

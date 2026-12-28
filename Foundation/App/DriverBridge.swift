@@ -43,6 +43,7 @@ struct ControlAttemptReport: Sendable {
 enum DriverBridgeError: Error, LocalizedError, Equatable {
   case offlineDistribution
   case requiredDriverIdentityUnavailable
+  case serviceEnumerationFailed
   case noExactRequiredBuildService
   case ambiguousRequiredBuildServices(Int)
   case differentAttachedBuilds([UInt64?])
@@ -62,6 +63,8 @@ enum DriverBridgeError: Error, LocalizedError, Equatable {
       "This offline-only distribution does not open a driver or operate hardware."
     case .requiredDriverIdentityUnavailable:
       "The app has no valid required-driver identity. No driver connection or activation is permitted."
+    case .serviceEnumerationFailed:
+      "Could not complete the driver service check. Attachment is unknown."
     case .noExactRequiredBuildService:
       "No exact \(DriverBuildRequirement.display) rewindDV Foundation service was found."
     case .ambiguousRequiredBuildServices(let count):
@@ -1484,7 +1487,7 @@ actor DriverBridge {
       throw DriverBridgeError.requiredDriverIdentityUnavailable
     }
     guard let matching = IOServiceNameMatching(Self.driverClass) else {
-      throw DriverBridgeError.noExactRequiredBuildService
+      throw DriverBridgeError.serviceEnumerationFailed
     }
     var iterator: io_iterator_t = 0
     let matchStatus = IOServiceGetMatchingServices(
@@ -1492,13 +1495,17 @@ actor DriverBridge {
     guard matchStatus == KERN_SUCCESS else {
       throw DriverBridgeError.openFailed(matchStatus)
     }
+    // A successful query can return a null iterator when no services match.
+    guard iterator != 0 else { throw DriverBridgeError.noExactRequiredBuildService }
     defer { IOObjectRelease(iterator) }
 
     var exact: [io_service_t] = []
+    var sawService = false
     var attachedBuilds: [UInt64?] = []
     while true {
       let service = IOIteratorNext(iterator)
       guard service != 0 else { break }
+      sawService = true
       let identityMatches = exactRegistryIdentity(service, requireBuild: false)
       let build = registryInteger(service, key: "FoundationBuildNumber")
       if identityMatches { attachedBuilds.append(build) }
@@ -1507,6 +1514,16 @@ actor DriverBridge {
       } else {
         IOObjectRelease(service)
       }
+    }
+    // IOIteratorNext also returns zero on invalidation. A partial enumeration
+    // cannot prove absence or uniqueness, even if one matching build was seen.
+    guard IOIteratorIsValid(iterator) != 0 else {
+      for service in exact { IOObjectRelease(service) }
+      throw DriverBridgeError.serviceEnumerationFailed
+    }
+    // A service with unreadable or unmatched identity is not an empty query.
+    guard !sawService || !attachedBuilds.isEmpty else {
+      throw DriverBridgeError.serviceEnumerationFailed
     }
     let assessment = DriverBuildAssessment.assess(attachedBuilds, required: requiredBuildNumber)
     Self.readinessLog.notice("registry_check required=\(requiredBuildNumber) attached=\(String(describing: attachedBuilds), privacy: .public) exact_count=\(exact.count)")
