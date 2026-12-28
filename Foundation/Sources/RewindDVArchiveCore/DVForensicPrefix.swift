@@ -117,6 +117,30 @@ public enum DVForensicPrefix {
     guard let route, let epoch, let checkpoint, checkpoint.recordBytes > 0 else { throw failure("no bound epoch and nonempty durable-prefix checkpoint; bytes alone are not durability proof") }
     return (route,epoch,checkpoint)
   }
+  public static func hasReadableEvidence(in directory: URL) -> Bool {
+    var isDirectory: ObjCBool = false
+    guard FileManager.default.fileExists(atPath: directory.path, isDirectory: &isDirectory),
+      isDirectory.boolValue else { return false }
+    for name in ["receive.records.raw", "flight.ndjson"] {
+      let file = directory.appendingPathComponent(name)
+      let fd = Darwin.open(file.path, O_RDONLY | O_NONBLOCK | O_NOFOLLOW | O_CLOEXEC)
+      guard fd >= 0 else { return false }
+      var st = stat()
+      let ok = fstat(fd, &st) == 0 && (st.st_mode & S_IFMT) == S_IFREG
+      Darwin.close(fd)
+      if !ok { return false }
+    }
+    return true
+  }
+
+  public static func destinationRefusal(source: URL, destinationParent: URL) -> String? {
+    guard DVGentleRecovery.isWithin(destinationParent, directory: source) else { return nil }
+    if DVGentleRecovery.isWithin(source, directory: destinationParent) {
+      return "Destination cannot be the original flight folder itself. Choose a folder outside the original flight (for example, its parent folder). Original flight unchanged."
+    }
+    return "Destination cannot be inside the original flight folder. Choose a folder outside the original flight (for example, its parent folder). Original flight unchanged."
+  }
+
   public static func export(source: URL, destination: URL,
     progress: @Sendable (String, UInt64, UInt64) -> Void = { _,_,_ in }) throws -> Receipt {
     guard !DVGentleRecovery.isWithin(destination,directory:source) else { throw failure("choose a new destination outside the original flight") }

@@ -482,6 +482,8 @@ struct UnifiedMonitorWorkspace: View {
   @State private var playbackInspector = DVInspectorPresentationState()
   @ObservedObject var rangeReview: ReviewedRangeModel
   @ObservedObject var surgery: SurgeryModel
+  var hasInterruptedFlightRecovery = false
+  var openInterruptedRecovery: (() -> Void)? = nil
 
   private var source: MonitorSource { model.monitorSource }
 
@@ -832,7 +834,23 @@ struct UnifiedMonitorWorkspace: View {
             elapsedSeconds: live.verificationElapsedSeconds,
             volumeName: live.ingestDestinationVolumeName)
         } else if live.ingestRequested && !live.active && !live.busy {
-          notice("Capture needs attention", live.ingestDetail, .orange)
+          VStack(alignment: .leading, spacing: 10) {
+            notice("Capture needs attention", live.ingestDetail, .orange)
+            if hasInterruptedFlightRecovery, let openInterruptedRecovery {
+              HStack(spacing: 10) {
+                Button("Open in Interrupted-flight recovery", systemImage: "arrow.uturn.backward.circle") {
+                  openInterruptedRecovery()
+                }
+                .buttonStyle(.borderedProminent).tint(.orange)
+                .disabled(model.navigationLocked || installer.isInFlight || live.active || live.busy || wholeTape.active)
+                .accessibilityIdentifier("open-interrupted-flight-recovery")
+                if model.requiresSupervisedStop || model.controlLockedOut {
+                  Text("Confirm STOP and wait until idle before opening recovery.")
+                    .font(.caption).foregroundStyle(.secondary)
+                }
+              }
+            }
+          }
         }
       }
       if source == .file && playback.hasLoadedFile {

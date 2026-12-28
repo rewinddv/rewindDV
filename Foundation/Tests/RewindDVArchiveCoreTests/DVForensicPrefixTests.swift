@@ -144,3 +144,83 @@ func forensicPrefixRejectsHostileEvidence(kind: String) throws {
   if badEpoch { #expect(throws: (any Error).self) { _ = try f.export() } }
   else { #expect(try f.export().completeFrames == 1) }
 }
+
+@Test func forensicPrefixDestinationRefusalFlagsSameNestedAndSymlinkPaths() throws {
+  let root = FileManager.default.temporaryDirectory
+    .appendingPathComponent("forensic-dest-\(UUID().uuidString)")
+  let source = root.appendingPathComponent("Manual-flight")
+  let child = source.appendingPathComponent("nested")
+  let deepNonexistent = child.appendingPathComponent("a/b/c")
+  let siblingPrefix = root.appendingPathComponent("Manual-flight-recovery")
+  let symlinkToSource = root.appendingPathComponent("flight-link")
+  try FileManager.default.createDirectory(at: child, withIntermediateDirectories: true)
+  try FileManager.default.createDirectory(at: siblingPrefix, withIntermediateDirectories: false)
+  try FileManager.default.createSymbolicLink(at: symlinkToSource, withDestinationURL: source)
+  defer { try? FileManager.default.removeItem(at: root) }
+
+  let sameRefusal = DVForensicPrefix.destinationRefusal(source: source, destinationParent: source)
+  #expect(sameRefusal != nil)
+  #expect(sameRefusal?.contains("flight folder itself") == true)
+
+  let relativeSame = source.appendingPathComponent("../Manual-flight")
+  #expect(DVForensicPrefix.destinationRefusal(source: source, destinationParent: relativeSame) != nil)
+
+  let childRefusal = DVForensicPrefix.destinationRefusal(source: source, destinationParent: child)
+  #expect(childRefusal != nil)
+  #expect(childRefusal?.contains("inside the original flight folder") == true)
+
+  #expect(DVForensicPrefix.destinationRefusal(source: source, destinationParent: deepNonexistent) != nil)
+  #expect(DVForensicPrefix.destinationRefusal(source: source, destinationParent: symlinkToSource) != nil)
+  #expect(DVForensicPrefix.destinationRefusal(
+    source: source,
+    destinationParent: symlinkToSource.appendingPathComponent("nested/new-folder")) != nil)
+
+  // Parent directory and sibling directories sharing a string prefix must be allowed.
+  #expect(DVForensicPrefix.destinationRefusal(source: source, destinationParent: root) == nil)
+  #expect(DVForensicPrefix.destinationRefusal(source: source, destinationParent: siblingPrefix) == nil)
+}
+
+@Test func forensicPrefixExporterIndependentlyRejectsDestinationInsideSource() throws {
+  let f = try PrefixFixture(); defer { f.clean() }
+  let insideDestination = f.flight.url.appendingPathComponent("Incomplete-prefix-\(UUID().uuidString)")
+  #expect(throws: (any Error).self) {
+    _ = try DVForensicPrefix.export(source: f.flight.url, destination: f.flight.url)
+  }
+  #expect(throws: (any Error).self) {
+    _ = try DVForensicPrefix.export(source: f.flight.url, destination: insideDestination)
+  }
+  #expect(!FileManager.default.fileExists(atPath: insideDestination.path))
+  #expect(!FileManager.default.fileExists(atPath: f.flight.url.appendingPathComponent("forensic-prefix.json").path))
+}
+
+@Test func forensicPrefixHasReadableEvidenceChecksRegularFilesAndAccess() throws {
+  let f = try PrefixFixture(); defer { f.clean() }
+  #expect(DVForensicPrefix.hasReadableEvidence(in: f.flight.url))
+
+  let missingDir = f.flight.url.deletingLastPathComponent().appendingPathComponent("does-not-exist-\(UUID().uuidString)")
+  #expect(!DVForensicPrefix.hasReadableEvidence(in: missingDir))
+
+  // Missing flight.ndjson fails closed.
+  let noJournal = f.flight.url.deletingLastPathComponent().appendingPathComponent("no-journal-\(UUID().uuidString)")
+  try FileManager.default.createDirectory(at: noJournal, withIntermediateDirectories: false)
+  defer { try? FileManager.default.removeItem(at: noJournal) }
+  try FileManager.default.copyItem(at: f.raw, to: noJournal.appendingPathComponent("receive.records.raw"))
+  #expect(!DVForensicPrefix.hasReadableEvidence(in: noJournal))
+
+  // Symlinked evidence file fails closed (O_NOFOLLOW).
+  let symlinkDir = f.flight.url.deletingLastPathComponent().appendingPathComponent("symlink-evidence-\(UUID().uuidString)")
+  try FileManager.default.createDirectory(at: symlinkDir, withIntermediateDirectories: false)
+  defer { try? FileManager.default.removeItem(at: symlinkDir) }
+  try FileManager.default.copyItem(at: f.log, to: symlinkDir.appendingPathComponent("flight.ndjson"))
+  try FileManager.default.createSymbolicLink(
+    at: symlinkDir.appendingPathComponent("receive.records.raw"),
+    withDestinationURL: f.raw)
+  #expect(!DVForensicPrefix.hasReadableEvidence(in: symlinkDir))
+
+  // Directory masquerading as receive.records.raw fails closed.
+  let dirAsFile = f.flight.url.deletingLastPathComponent().appendingPathComponent("dir-as-file-\(UUID().uuidString)")
+  try FileManager.default.createDirectory(at: dirAsFile.appendingPathComponent("receive.records.raw"), withIntermediateDirectories: true)
+  defer { try? FileManager.default.removeItem(at: dirAsFile) }
+  try FileManager.default.copyItem(at: f.log, to: dirAsFile.appendingPathComponent("flight.ndjson"))
+  #expect(!DVForensicPrefix.hasReadableEvidence(in: dirAsFile))
+}

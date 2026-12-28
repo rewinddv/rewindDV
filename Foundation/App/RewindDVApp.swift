@@ -845,7 +845,9 @@ struct RewindDVApp: App {
             UnifiedMonitorWorkspace(
               model: model,
               installer: installer,
-              playback: playback, live: live, wholeTape: wholeTape, rangeReview: rangeReview, surgery: surgery)
+              playback: playback, live: live, wholeTape: wholeTape, rangeReview: rangeReview, surgery: surgery,
+              hasInterruptedFlightRecovery: forensicPrefix.matchesPreselected(live.flightURL),
+              openInterruptedRecovery: openInterruptedFlightRecovery)
           case .archives:
             ArchivesPage(model: model, speed:model.speedReview, tapeMap: tapeMap, recovery: recoveryPlanner, multiPass: multiPass, surgery:surgery,
               forensicPrefix: forensicPrefix, live: live, wholeTape: wholeTape, interactionLocked: interactionLocked)
@@ -947,7 +949,10 @@ struct RewindDVApp: App {
         Task { await model.pauseExternalTransportObservation() }
       }
       .onChange(of: live.active || live.busy, initial: true) { _, receiving in
-        if receiving { model.speedReview.cancel(); multiPass.cancel(); forensicPrefix.cancel() }
+        if receiving {
+          model.speedReview.cancel(); multiPass.cancel()
+          forensicPrefix.cancel(); forensicPrefix.clearPreselectedFlight()
+        }
         WholeTapeAppDelegate.receiveActive = receiving
         if receiving { tapeMap.cancel() }
         if !receiving, !(wholeTape.active && wholeTape.supervisedPass && tapeMap.receipt != nil),
@@ -959,6 +964,15 @@ struct RewindDVApp: App {
             tapeMap.create(source: source, parent: flight,
               archiveVerification: flight.appendingPathComponent(verified.verificationFile), accessRoot: live.ingestDestinationURL)
           }
+        }
+        if !receiving { syncInterruptedFlightHandoff() }
+      }
+      .onChange(of: wholeTape.active) { _, active in
+        if active {
+          forensicPrefix.cancel()
+          forensicPrefix.clearPreselectedFlight()
+        } else {
+          syncInterruptedFlightHandoff()
         }
       }
       .task {
@@ -1109,6 +1123,32 @@ struct RewindDVApp: App {
     disclaimerAccepted = true
   }
 
+  @MainActor private func interruptedFlightAccessRoot(for flight: URL) -> URL? {
+    if let job = wholeTape.evidenceURL, DVGentleRecovery.isWithin(flight, directory: job) {
+      return wholeTape.destinationAccessRoot ?? live.ingestDestinationURL
+    }
+    return live.ingestDestinationURL
+  }
+
+  @MainActor private func syncInterruptedFlightHandoff() {
+    guard !live.active, !live.busy, !wholeTape.active else { return }
+    guard live.ingestRequested, live.hasReceiveSession,
+      live.verification == nil, live.hdvVerification == nil,
+      let flight = live.flightURL else {
+      forensicPrefix.clearPreselectedFlight()
+      return
+    }
+    forensicPrefix.preselectFlight(flight, accessRoot: interruptedFlightAccessRoot(for: flight), expand: false)
+  }
+
+  @MainActor private func openInterruptedFlightRecovery() {
+    guard !model.navigationLocked, !installer.isInFlight,
+      !live.active, !live.busy, !wholeTape.active,
+      let flight = live.flightURL else { return }
+    forensicPrefix.openHandoff(for: flight, accessRoot: interruptedFlightAccessRoot(for: flight))
+    model.page = .archives
+  }
+
   private var interactionLocked: Bool {
     model.isBusy || installer.isInFlight
   }
@@ -1146,7 +1186,7 @@ private struct ArchivesPage: View {
         }
 
         ForensicPrefixView(model: forensicPrefix,
-          available: !interactionLocked && !speed.busy && !multiPass.busy && !tapeMap.busy && !live.active && !live.busy)
+          available: !interactionLocked && !speed.busy && !multiPass.busy && !tapeMap.busy && !live.active && !live.busy && !wholeTape.active)
 
         TapeEvidenceMapView(map: tapeMap).disabled(interactionLocked || speed.busy || multiPass.busy || forensicPrefix.busy)
 

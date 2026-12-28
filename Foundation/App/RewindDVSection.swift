@@ -58,10 +58,12 @@ struct ArchiveHeading: View {
 /// nested disclosure. Hidden controls are excluded from hit testing and AX.
 struct ArchiveDisclosure<Content: View>: View {
   let title: String
+  let expandTrigger: UUID?
   let content: Content
-  @State private var expanded = false
-  init(_ title: String, @ViewBuilder content: () -> Content) {
-    self.title = title; self.content = content()
+  @State private var expanded: Bool
+  init(_ title: String, expandTrigger: UUID? = nil, @ViewBuilder content: () -> Content) {
+    self.title = title; self.expandTrigger = expandTrigger; self.content = content()
+    _expanded = State(initialValue: expandTrigger != nil)
   }
   var body: some View {
     VStack(alignment: .leading, spacing: expanded ? 10 : 0) {
@@ -88,17 +90,23 @@ struct ArchiveDisclosure<Content: View>: View {
         .clipped().opacity(expanded ? 1 : 0)
         .allowsHitTesting(expanded).disabled(!expanded).accessibilityHidden(!expanded)
     }.frame(maxWidth: .infinity, alignment: .leading)
+      .onChange(of: expandTrigger) { _, trigger in
+        guard trigger != nil else { return }
+        var transaction = Transaction(); transaction.disablesAnimations = true
+        withTransaction(transaction) { expanded = true }
+      }
   }
 }
 
 struct ArchiveSection<Content: View>: View {
   let title: String
+  let expandTrigger: UUID?
   let content: Content
-  init(_ title: String, @ViewBuilder content: () -> Content) {
-    self.title = title; self.content = content()
+  init(_ title: String, expandTrigger: UUID? = nil, @ViewBuilder content: () -> Content) {
+    self.title = title; self.expandTrigger = expandTrigger; self.content = content()
   }
   var body: some View {
-    ArchiveDisclosure(title) { content }
+    ArchiveDisclosure(title, expandTrigger: expandTrigger) { content }
       .padding(14)
       .background(Color(nsColor: .controlBackgroundColor), in: RoundedRectangle(cornerRadius: 10))
       .overlay {
