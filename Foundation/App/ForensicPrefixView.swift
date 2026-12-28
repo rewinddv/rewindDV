@@ -208,7 +208,9 @@ struct ForensicPrefixView: View {
     let target = NSOpenPanel()
     target.canChooseFiles = false
     target.canChooseDirectories = true
-    target.canCreateDirectories = true
+    // The panel opens before containment validation. It must not create
+    // directories while browsing inside the source flight.
+    target.canCreateDirectories = false
     target.allowsMultipleSelection = false
     target.directoryURL = original.deletingLastPathComponent()
     target.prompt = "Choose destination"
