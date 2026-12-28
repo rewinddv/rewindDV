@@ -521,14 +521,14 @@ struct UnifiedMonitorWorkspace: View {
 
   private var busy: Bool { model.isBusy || model.wholeTapeActive || installer.isInFlight }
   private var sourceChangeLocked: Bool {
-    busy || rangeReview.isBusy || surgery.busy || surgery.choosing || live.active || live.busy || live.lockedOut || model.controlLockedOut || model.requiresSupervisedStop
+    busy || rangeReview.isBusy || surgery.busy || surgery.choosing || live.active || live.busy || live.lockedOut || model.controlLockedOut || model.bridge.controlSessionLockedOut || model.requiresSupervisedStop
   }
   private var policy: WorkspaceCapabilities {
     WorkspaceCapabilities(
       source: source, fileReady: playback.canPlay || playback.canPause,
       filePlaying: playback.canPause, deckSelected: model.selectedDeck != nil,
       busy: busy || (source == .file && (playback.isLoading || rangeReview.isBusy || rangeReview.isEditingFields)),
-      lockedOut: model.controlLockedOut || live.lockedOut, requiresSupervisedStop: model.requiresSupervisedStop,
+      lockedOut: model.controlLockedOut || live.lockedOut || model.bridge.controlSessionLockedOut, requiresSupervisedStop: model.requiresSupervisedStop,
       fastForwardSupported: model.fastForwardAvailable,
       liveMonitoring: live.active && !live.busy, ingestActive: live.ingestActive,
       shuttleForwardSupported: model.capabilityReport?.permits(.shuttleForward, on: model.selectedRoute) == true,
@@ -1358,12 +1358,20 @@ struct UnifiedMonitorWorkspace: View {
   }
 
   @ViewBuilder private var statusNotice: some View {
-    if model.controlLockedOut || (live.lockedOut && model.requiresSupervisedStop) {
-      notice("Manual STOP required if the tape may still be moving", model.detail, .red)
-      notice("Receive status", live.detail, .red)
+    let lockout = WorkspaceLockoutPresentation.evaluate(
+      sourceIsDeck: source == .deck,
+      controlLockedOut: model.controlLockedOut,
+      receiveLockedOut: live.lockedOut,
+      requiresSupervisedStop: model.requiresSupervisedStop,
+      driverQuarantineConfirmed: model.driverQuarantineConfirmed)
+    if let primaryTitle = lockout.primaryTitle {
+      notice(primaryTitle, model.detail, .red)
+      if let receiveTitle = lockout.receiveTitle {
+        notice(receiveTitle, live.detail, .red)
+      }
     } else if source == .deck {
-      if live.lockedOut {
-        notice("Receive needs attention", live.detail, .red)
+      if let receiveTitle = lockout.receiveTitle {
+        notice(receiveTitle, live.detail, .red)
       }
       if model.requiresSupervisedStop {
         notice(

@@ -55,7 +55,15 @@ enum DriverBridgeError: Error, LocalizedError, Equatable {
   case operatorArmRequired
   case commandAlreadyInFlight
   case permanentSessionLockout
+  case driverReceiveQuarantined(status: Int32)
   case receiptUnavailable(String)
+
+  var locksControlSession: Bool {
+    switch self {
+    case .permanentSessionLockout, .driverReceiveQuarantined: true
+    default: false
+    }
+  }
 
   var errorDescription: String? {
     switch self {
@@ -74,9 +82,10 @@ enum DriverBridgeError: Error, LocalizedError, Equatable {
     case .registryIdentityMismatch(let reason):
       "Driver identity did not pass the exact registry gate: \(reason)"
     case .openFailed(let status):
-      "Could not open the exact \(DriverBuildRequirement.display) (\(Self.hex(status)))."
+      DriverCallGuidance.openFailureMessage(
+        requiredDisplay: DriverBuildRequirement.display, status: status)
     case .callFailed(let selector, let status):
-      "Driver selector \(selector) failed (\(Self.hex(status)))."
+      DriverCallGuidance.callFailureMessage(selector: selector, status: status)
     case .malformedReply(let reason):
       "Driver reply failed closed: \(reason)"
     case .deckNotFresh:
@@ -87,6 +96,8 @@ enum DriverBridgeError: Error, LocalizedError, Equatable {
       "Another deck operation or receive session is already in progress. No new operation was submitted."
     case .permanentSessionLockout:
       "Deck control is locked for this app session after an uncertain result. Use the deck's physical STOP control if motion may persist."
+    case .driverReceiveQuarantined(let status):
+      ReceiveCleanupEvidence.confirmedQuarantineMessage(status: status)
     case .receiptUnavailable(let reason):
       "No command was sent because its durable flight receipt could not be created: \(reason)"
     }
@@ -256,13 +267,21 @@ actor DriverBridge {
   // Retain ownership on an uncertain query; a UI cancellation is not a driver
   // cancellation barrier and must never allow a competing receive/control call.
   private var uncertainInspectionConnection: OpenDriverConnection?
-  // Observations must report the bridge's actual quarantine even before a
+  // Observations must report the bridge's actual lockout even before a
   // main-actor model consumes a failed report. The latch can only become true.
   private nonisolated let controlLockout = Mutex(false)
   nonisolated var controlSessionLockedOut: Bool { controlLockout.withLock { $0 } }
   private var permanentlyLockedOut: Bool {
     get { controlSessionLockedOut }
     set { controlLockout.withLock { $0 = $0 || newValue } }
+  }
+  // Only set when the receive wire explicitly reports State::Quarantined
+  // (state 5). Busy, not-ready, or unconfirmed cleanup errors never set this.
+  private nonisolated let driverQuarantineLatch = Mutex(false)
+  nonisolated var driverQuarantineConfirmed: Bool { driverQuarantineLatch.withLock { $0 } }
+  private var confirmedDriverQuarantine: Bool {
+    get { driverQuarantineConfirmed }
+    set { driverQuarantineLatch.withLock { $0 = $0 || newValue } }
   }
   private var issuedIdentifiers = Set<UInt64>()
   private var inspectorAttempts = InspectorAttemptSequence()
@@ -436,9 +455,10 @@ actor DriverBridge {
       liveJournalState = status.state
       liveJournalDate = Date()
     }
-    if status.state == 5 {
+    if status.state == ReceiveCleanupEvidence.quarantinedState {
+      confirmedDriverQuarantine = true
       permanentlyLockedOut = true
-      throw DriverBridgeError.permanentSessionLockout
+      throw DriverBridgeError.driverReceiveQuarantined(status: status.lastStatus)
     }
     if liveRing == nil, status.state != 0 {
       liveRing = try LiveReceiveRing(connection: connection.connect, status: status)
@@ -526,6 +546,9 @@ actor DriverBridge {
       try liveScalarCall(69, [epoch])
       var status = try liveSnapshot()
       lastObservedShutdownStatus = status
+      if status.state == ReceiveCleanupEvidence.quarantinedState {
+        confirmedDriverQuarantine = true
+      }
       _ = liveFlight?.event("receive_stop_returned", data: status.raw)
       // State6 means DMA is quiesced but the owned remote connection/resource
       // lease is still being released. It is not a successful terminal receipt.
@@ -538,6 +561,9 @@ actor DriverBridge {
         await Task.detached { try? await Task.sleep(for: .milliseconds(25)) }.value
         status = try liveSnapshot()
         lastObservedShutdownStatus = status
+        if status.state == ReceiveCleanupEvidence.quarantinedState {
+          confirmedDriverQuarantine = true
+        }
       }
       _ = liveFlight?.event("receive_cleanup_completed", data: status.raw)
       guard (2...4).contains(status.state) else {
@@ -552,6 +578,10 @@ actor DriverBridge {
         if let frame = batch.frames.last { lastFrame = frame }
         if batch.drained {
           let finalStatus = try liveSnapshot()
+          lastObservedShutdownStatus = finalStatus
+          if finalStatus.state == ReceiveCleanupEvidence.quarantinedState {
+            confirmedDriverQuarantine = true
+          }
           guard finalStatus.state == status.state,
             finalStatus.writeSequence == finalStatus.acknowledged else {
             throw DriverBridgeError.malformedReply("Final receive acknowledgement was not confirmed")
@@ -584,6 +614,9 @@ actor DriverBridge {
       permanentlyLockedOut = true
       if let status = try? liveSnapshot() {
         lastObservedShutdownStatus = status
+        if status.state == ReceiveCleanupEvidence.quarantinedState {
+          confirmedDriverQuarantine = true
+        }
         _ = liveFlight?.event("receive_cleanup_status", data: status.raw)
       }
       // Preserve even a pending status if the driver's containment gate blocks
@@ -591,9 +624,21 @@ actor DriverBridge {
       if let status = lastObservedShutdownStatus {
         _ = liveFlight?.event("receive_cleanup_last_observed_status", data: status.raw)
       }
+      // State::Quarantined (5) is terminal in the driver. If readLiveBatch or a
+      // drain snapshot observed state 5 before a later snapshot returned
+      // not-ready, do not let an earlier pre-drain state shadow it.
+      let observedState = confirmedDriverQuarantine
+        ? ReceiveCleanupEvidence.quarantinedState
+        : lastObservedShutdownStatus?.state
+      let cause: String
+      if case DriverBridgeError.driverReceiveQuarantined(let status) = error {
+        cause = "receive wire reported state 5 (\(DriverCallGuidance.hex(status)))"
+      } else {
+        cause = error.localizedDescription
+      }
       let message = ReceiveCleanupEvidence.failureMessage(
-        lastObservedState: lastObservedShutdownStatus?.state,
-        cause: String(describing: error))
+        lastObservedState: observedState,
+        cause: cause)
       _ = liveFlight?.event("receive_cleanup_failed", message: message)
       throw DriverBridgeError.malformedReply(message)
     }
@@ -888,10 +933,14 @@ actor DriverBridge {
         route: route,
         operationID: operationID,
         attemptID: attemptID,
+        selector: Self.submitSelector,
         ioStatus: submission.status,
         requestID: submission.requestID,
         rawResult: nil,
-        firstError: "Command submission returned an uncertain status.")
+        firstError: submission.status == KERN_SUCCESS
+          ? "Command submission returned an uncertain status."
+          : DriverCallGuidance.callFailureMessage(
+              selector: Self.submitSelector, status: submission.status))
     }
 
     do {
@@ -1098,6 +1147,7 @@ actor DriverBridge {
     route: FoundationRoute,
     operationID: UInt64,
     attemptID: UInt64,
+    selector: UInt32 = DriverBridge.resultSelector,
     ioStatus: Int32,
     requestID: UInt64?,
     rawResult: Data?,
@@ -1112,7 +1162,7 @@ actor DriverBridge {
           schemaVersion: 1,
           event: "uncertain_terminal_lockout",
           utc: Self.utcNow(),
-          selector: Self.resultSelector,
+          selector: selector,
           operationID: operationID,
           attemptID: attemptID,
           guid: route.guid,
@@ -1144,8 +1194,7 @@ actor DriverBridge {
       command: command,
       result: result,
       receiptURL: receipt.directoryURL,
-      message:
-        "Result is uncertain. Control is permanently locked for this app session; use the deck's physical STOP control if motion may persist.",
+      message: DriverCallGuidance.uncertainControlMessage(selector: selector, status: ioStatus),
       requiresSupervisedStop: true,
       firstError: firstError,
       cleanupErrors: cleanupErrors)
@@ -1332,6 +1381,9 @@ actor DriverBridge {
         permanentlyLockedOut = true
         uncertainInspectionConnection = connection
         completion += " Control and capture are locked for this app session because query completion is uncertain."
+        if !completion.contains("physical STOP") {
+          completion += " Use physical STOP if the tape may still be moving."
+        }
       }
       do {
         try await receipt.appendAsync(event: "inventory_failed", query: currentQuery, route: rawRoute, message: completion)
@@ -1465,6 +1517,9 @@ actor DriverBridge {
         permanentlyLockedOut = true
         uncertainInspectionConnection = connection
         completion += " Session locked: query completion is uncertain."
+        if !completion.contains("physical STOP") {
+          completion += " Use physical STOP if the tape may still be moving."
+        }
       }
       do {
         try await flight.appendAsync(event: "probe_failed", query: nil, route: rawRoute, message: completion)

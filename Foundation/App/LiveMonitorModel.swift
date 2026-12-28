@@ -440,9 +440,10 @@ struct LiveReceiveBatch: Sendable {
             resetCaptureStatusForBusReset()
           }
           if batch.status.state >= 2 {
-            // A terminal bus reset or receive failure can have successful
-            // resource cleanup. Neither proves that the tape has stopped.
-            if batch.status.state == 3 || batch.status.state == 4 { failed = true }
+            // A terminal bus reset, receive failure, or confirmed quarantine
+            // does not prove that the tape has stopped.
+            if batch.status.state == 3 || batch.status.state == 4
+              || batch.status.state == ReceiveCleanupEvidence.quarantinedState { failed = true }
             break
           }
           // Display/decoder failure is NOT receive failure. In particular, bad
