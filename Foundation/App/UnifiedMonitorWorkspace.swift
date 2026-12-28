@@ -363,7 +363,7 @@ private struct LiveCaptureStatusDisplay: View {
         .background(tint.opacity(0.10), in: RoundedRectangle(cornerRadius: 8))
         .accessibilityElement(children: .combine)
         .accessibilityIdentifier("live-transport-receive-status")
-        .help("Reported deck transport state paired with raw assembled DV frame arrival. Display only; missing frames can indicate an unrecorded section, tape damage or a receive problem.")
+        .help("Reported deck transport paired with complete DV frames or observed HDV payload records. Missing data can have several causes.")
       }
     }
   }

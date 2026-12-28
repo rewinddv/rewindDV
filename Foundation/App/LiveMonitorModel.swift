@@ -29,7 +29,7 @@ struct LiveReceiveBatch: Sendable {
   private var lastPublishedSummary: SummaryKey?
 
   private struct SummaryKey: Equatable {
-    let active: Bool
+    let visible: Bool
     let motion: LiveCaptureStatusState.ReportedDeckMotion
     let phaseCategory: Int
   }
@@ -37,13 +37,15 @@ struct LiveReceiveBatch: Sendable {
   private static func summaryKey(for state: LiveCaptureStatusState, at now: UInt64) -> SummaryKey {
     let phaseCategory: Int = switch state.receivePhase(atUptimeNanoseconds: now) {
     case .inactive: 0
-    case .hdvStream: 1
+    case .receivingHDVPayload: 1
+    case .receivingDVAndHDV: 5
+    case .noHDVPayload: 6
     case .waitingForFirstCompleteDVFrame: 2
     case .receivingCompleteDVFrames: 3
     case .noCompleteDVFrames: 4
     }
     return SummaryKey(
-      active: state.receiveActive,
+      visible: state.receiveActive && state.isVisibleForSelection,
       motion: state.effectiveDeckMotion(atUptimeNanoseconds: now),
       phaseCategory: phaseCategory)
   }
@@ -404,8 +406,9 @@ struct LiveReceiveBatch: Sendable {
             incompleteFrames = batch.incompleteFrames; continuityBreaks = batch.discontinuities
             rejectedPackets = batch.rejectedPackets; deliverySkips = receiver.skippedDeliveryFrames
             mediaFormats = await bridge.receivedMediaFormats()
-            captureStatus.update(atUptimeNanoseconds: batchObservedAt) {
-              $0.observeMediaFormat(isHDV: mediaFormats.requiresHDVExport)
+            let mediaObservedAt = DispatchTime.now().uptimeNanoseconds
+            captureStatus.update(atUptimeNanoseconds: mediaObservedAt) {
+              $0.observeHDVPayloadRecords(mediaFormats.hdvPayloadRecords, atUptimeNanoseconds: mediaObservedAt)
             }
             let persistence = await bridge.livePersistenceHealth()
             pendingDurabilityRecords = persistence.pendingRecords

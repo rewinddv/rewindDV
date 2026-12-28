@@ -116,7 +116,15 @@ private let oneSecond: UInt64 = 1_000_000_000
   state.observeTransport(response: playBytes, routeIdentity: routeA, atUptimeNanoseconds: t0 + 9 * oneSecond)
   #expect(state.effectiveDeckMotion(atUptimeNanoseconds: t0 + 9 * oneSecond) == .play)
   state.observeRouteChange(to: routeB)
+  state.observeTransport(response: playBytes, routeIdentity: routeB, atUptimeNanoseconds: t0 + 9 * oneSecond)
+  #expect(state.routeIdentity == routeA)
+  #expect(state.displayText(atUptimeNanoseconds: t0 + 9 * oneSecond) == nil)
+  state.observeRouteChange(to: routeA)
   #expect(state.effectiveDeckMotion(atUptimeNanoseconds: t0 + 9 * oneSecond) == .unknown)
+  state.observeTransport(response: playBytes, routeIdentity: routeB, atUptimeNanoseconds: t0 + 9 * oneSecond)
+  #expect(state.effectiveDeckMotion(atUptimeNanoseconds: t0 + 9 * oneSecond) == .unknown)
+  state.observeTransport(response: playBytes, routeIdentity: routeA, atUptimeNanoseconds: t0 + 9 * oneSecond)
+  #expect(state.effectiveDeckMotion(atUptimeNanoseconds: t0 + 9 * oneSecond) == .play)
 }
 
 @Test func previewFreezeDoesNotStartGapTimerWhileCompleteFramesContinueArriving() {
@@ -195,8 +203,16 @@ private let oneSecond: UInt64 = 1_000_000_000
   var state = LiveCaptureStatusState()
   state.observeTransport(response: playBytes, routeIdentity: routeA, atUptimeNanoseconds: 5 * oneSecond)
   state.beginReceive(routeIdentity: routeA, atUptimeNanoseconds: 5 * oneSecond + 20_000_000)
-  state.observeMediaFormat(isHDV: true)
-  #expect(
-    state.displayText(atUptimeNanoseconds: 9 * oneSecond)
-      == "Deck reports PLAY · Receiving HDV transport stream")
+  state.observeHDVPayloadRecords(0, atUptimeNanoseconds: 8 * oneSecond)
+  #expect(state.receivePhase(atUptimeNanoseconds: 8 * oneSecond) == .waitingForFirstCompleteDVFrame(elapsedSeconds: 2))
+  state.observeHDVPayloadRecords(1, atUptimeNanoseconds: 9 * oneSecond)
+  #expect(state.displayText(atUptimeNanoseconds: 9 * oneSecond) == "Deck reports PLAY · Receiving HDV payload records")
+  state.observeHDVPayloadRecords(1, atUptimeNanoseconds: 11 * oneSecond)
+  #expect(state.receivePhase(atUptimeNanoseconds: 11 * oneSecond) == .noHDVPayload(elapsedSeconds: 2))
+  state.observeCompleteDVFrames(1, atUptimeNanoseconds: 11 * oneSecond)
+  #expect(state.receivePhase(atUptimeNanoseconds: 11 * oneSecond) == .receivingCompleteDVFrames)
+  state.observeHDVPayloadRecords(2, atUptimeNanoseconds: 11 * oneSecond)
+  #expect(state.receivePhase(atUptimeNanoseconds: 11 * oneSecond) == .receivingDVAndHDV)
+  state.resetForBusReset()
+  #expect(state.lastHDVPayloadAtNanoseconds == nil && state.hdvPayloadRecords == 0)
 }

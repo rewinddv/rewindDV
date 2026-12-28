@@ -42,7 +42,9 @@ public struct LiveCaptureStatusState: Equatable, Sendable {
 
   public enum ReceivePhase: Equatable, Sendable {
     case inactive
-    case hdvStream
+    case receivingHDVPayload
+    case receivingDVAndHDV
+    case noHDVPayload(elapsedSeconds: UInt64)
     case waitingForFirstCompleteDVFrame(elapsedSeconds: UInt64)
     case receivingCompleteDVFrames
     case noCompleteDVFrames(elapsedSeconds: UInt64)
@@ -51,8 +53,12 @@ public struct LiveCaptureStatusState: Equatable, Sendable {
       switch self {
       case .inactive:
         nil
-      case .hdvStream:
-        "Receiving HDV transport stream"
+      case .receivingHDVPayload:
+        "Receiving HDV payload records"
+      case .receivingDVAndHDV:
+        "Receiving complete DV frames and HDV payload records"
+      case .noHDVPayload(let elapsedSeconds):
+        "No HDV payload records for \(LiveCaptureStatusState.formatDuration(seconds: elapsedSeconds))"
       case .waitingForFirstCompleteDVFrame(let elapsedSeconds):
         elapsedSeconds == 0
           ? "Waiting for first complete DV frame"
@@ -66,11 +72,11 @@ public struct LiveCaptureStatusState: Equatable, Sendable {
 
     public var isAttentionState: Bool {
       switch self {
-      case .noCompleteDVFrames:
+      case .noCompleteDVFrames, .noHDVPayload:
         true
       case .waitingForFirstCompleteDVFrame(let elapsedSeconds):
         elapsedSeconds >= 5
-      case .inactive, .hdvStream, .receivingCompleteDVFrames:
+      case .inactive, .receivingHDVPayload, .receivingDVAndHDV, .receivingCompleteDVFrames:
         false
       }
     }
@@ -84,7 +90,14 @@ public struct LiveCaptureStatusState: Equatable, Sendable {
 
   public private(set) var routeIdentity: String?
   public private(set) var receiveActive = false
-  public private(set) var isHDV = false
+  public private(set) var hdvPayloadRecords: UInt64 = 0
+  public private(set) var lastHDVPayloadAtNanoseconds: UInt64?
+  private var selectionObserved = false
+  private var selectedRouteIdentity: String?
+
+  public var isVisibleForSelection: Bool {
+    !selectionObserved || (routeIdentity != nil && routeIdentity == selectedRouteIdentity)
+  }
   public private(set) var lastReportedMotion: ReportedDeckMotion = .unknown
   public private(set) var lastTransportObservedAtNanoseconds: UInt64?
   public private(set) var receiveStartedAtNanoseconds: UInt64?
@@ -146,7 +159,8 @@ public struct LiveCaptureStatusState: Equatable, Sendable {
     }
     self.routeIdentity = normalized
     receiveActive = true
-    isHDV = false
+    hdvPayloadRecords = 0
+    lastHDVPayloadAtNanoseconds = nil
     receiveStartedAtNanoseconds = instant
     completeDVFrames = 0
     lastCompleteDVFrameAtNanoseconds = nil
@@ -162,7 +176,8 @@ public struct LiveCaptureStatusState: Equatable, Sendable {
   public mutating func resetForBusReset() {
     routeIdentity = nil
     receiveActive = false
-    isHDV = false
+    hdvPayloadRecords = 0
+    lastHDVPayloadAtNanoseconds = nil
     lastReportedMotion = .unknown
     lastTransportObservedAtNanoseconds = nil
     receiveStartedAtNanoseconds = nil
@@ -174,10 +189,12 @@ public struct LiveCaptureStatusState: Equatable, Sendable {
 
   public mutating func observeRouteChange(to newRouteIdentity: String?) {
     let normalized = newRouteIdentity?.isEmpty == true ? nil : newRouteIdentity
-    guard normalized != routeIdentity else { return }
-    routeIdentity = normalized
-    lastReportedMotion = .unknown
-    lastTransportObservedAtNanoseconds = nil
+    guard !selectionObserved || normalized != selectedRouteIdentity else { return }
+    selectionObserved = true
+    selectedRouteIdentity = normalized
+    // A selection change cannot rebind the active receiver's frame evidence.
+    if !receiveActive { routeIdentity = normalized }
+    invalidateTransport()
   }
 
   public mutating func invalidateTransport() {
@@ -192,10 +209,8 @@ public struct LiveCaptureStatusState: Equatable, Sendable {
     routeIdentity observedRoute: String,
     atUptimeNanoseconds instant: UInt64
   ) {
-    guard !observedRoute.isEmpty else {
-      invalidateTransport()
-      return
-    }
+    guard !observedRoute.isEmpty,
+      !selectionObserved || observedRoute == selectedRouteIdentity else { return }
     if !receiveActive {
       routeIdentity = observedRoute
     } else if routeIdentity != observedRoute {
@@ -225,13 +240,20 @@ public struct LiveCaptureStatusState: Equatable, Sendable {
     }
   }
 
-  public mutating func observeMediaFormat(isHDV: Bool) {
-    guard receiveActive else { return }
-    self.isHDV = isHDV
+  /// Counts only source-bound payload records with supported MPEG CIP geometry.
+  /// Export routing and empty envelopes cannot establish payload progress.
+  public mutating func observeHDVPayloadRecords(_ count: UInt64, atUptimeNanoseconds instant: UInt64) {
+    guard receiveActive, count > hdvPayloadRecords else { return }
+    hdvPayloadRecords = count
+    lastHDVPayloadAtNanoseconds = instant
+  }
+
+  private func elapsed(since instant: UInt64, at now: UInt64) -> UInt64 {
+    now >= instant ? now - instant : 0
   }
 
   public func effectiveDeckMotion(atUptimeNanoseconds now: UInt64) -> ReportedDeckMotion {
-    guard routeIdentity != nil,
+    guard routeIdentity != nil, isVisibleForSelection,
       lastReportedMotion != .unknown,
       let observedAt = lastTransportObservedAtNanoseconds else {
       return .unknown
@@ -243,19 +265,20 @@ public struct LiveCaptureStatusState: Equatable, Sendable {
 
   public func receivePhase(atUptimeNanoseconds now: UInt64) -> ReceivePhase {
     guard receiveActive else { return .inactive }
-    if isHDV { return .hdvStream }
-    if !hasObservedCompleteDVFrame {
-      let anchor = receiveStartedAtNanoseconds ?? now
-      let elapsedNs = now >= anchor ? now - anchor : 0
-      let seconds = elapsedNs >= frameGapThresholdNanoseconds ? elapsedNs / 1_000_000_000 : 0
-      return .waitingForFirstCompleteDVFrame(elapsedSeconds: seconds)
+    let dvAge = lastCompleteDVFrameAtNanoseconds.map { elapsed(since: $0, at: now) }
+    let hdvAge = lastHDVPayloadAtNanoseconds.map { elapsed(since: $0, at: now) }
+    let receivingDV = dvAge.map { $0 < frameGapThresholdNanoseconds } ?? false
+    let receivingHDV = hdvAge.map { $0 < frameGapThresholdNanoseconds } ?? false
+    if receivingDV && receivingHDV { return .receivingDVAndHDV }
+    if receivingDV { return .receivingCompleteDVFrames }
+    if receivingHDV { return .receivingHDVPayload }
+    if let hdvAge, hdvAge < (dvAge ?? .max) {
+      return .noHDVPayload(elapsedSeconds: hdvAge / 1_000_000_000)
     }
-    let anchor = lastCompleteDVFrameAtNanoseconds ?? receiveStartedAtNanoseconds ?? now
-    let elapsedNs = now >= anchor ? now - anchor : 0
-    if elapsedNs < frameGapThresholdNanoseconds {
-      return .receivingCompleteDVFrames
-    }
-    return .noCompleteDVFrames(elapsedSeconds: elapsedNs / 1_000_000_000)
+    if let dvAge { return .noCompleteDVFrames(elapsedSeconds: dvAge / 1_000_000_000) }
+    let age = elapsed(since: receiveStartedAtNanoseconds ?? now, at: now)
+    let seconds = age >= frameGapThresholdNanoseconds ? age / 1_000_000_000 : 0
+    return .waitingForFirstCompleteDVFrame(elapsedSeconds: seconds)
   }
 
   /// Unique post-frame gap anchor for downstream single-notification-per-gap policies.
@@ -264,7 +287,7 @@ public struct LiveCaptureStatusState: Equatable, Sendable {
   }
 
   public func postFrameGapNanoseconds(atUptimeNanoseconds now: UInt64) -> UInt64? {
-    guard receiveActive, !isHDV, hasObservedCompleteDVFrame,
+    guard receiveActive, hdvPayloadRecords == 0, hasObservedCompleteDVFrame,
       let anchor = lastCompleteDVFrameAtNanoseconds else { return nil }
     let elapsed = now >= anchor ? now - anchor : 0
     return elapsed >= frameGapThresholdNanoseconds ? elapsed : nil
@@ -272,7 +295,7 @@ public struct LiveCaptureStatusState: Equatable, Sendable {
 
   public func displayText(atUptimeNanoseconds now: UInt64) -> String? {
     let phase = receivePhase(atUptimeNanoseconds: now)
-    guard let receiveText = phase.displayText else { return nil }
+    guard isVisibleForSelection, let receiveText = phase.displayText else { return nil }
     let deckText = effectiveDeckMotion(atUptimeNanoseconds: now).displayText
     return "\(deckText) · \(receiveText)"
   }
