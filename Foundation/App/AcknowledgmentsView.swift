@@ -12,6 +12,7 @@ struct AcknowledgmentsView: View {
       VStack(alignment: .leading, spacing: 20) {
         Text("Acknowledgments").font(.largeTitle.bold())
         Text("rewindDV includes modified ASFireWire software, selected metadata mappings adapted from MediaInfoLib, and DV25 block geometry adapted from DVRescue. We gratefully acknowledge their contributors.")
+        Text("Ayo Osonowo (@ayooo1) contributed the VX2000 disconnect fix, live receive status, interrupted capture recovery and the previewable compatibility report.")
         ForEach(documents, id: \.1) { title, resource in
           RewindDVSection(title) {
             Text(text(resource)).font(.callout).textSelection(.enabled)
