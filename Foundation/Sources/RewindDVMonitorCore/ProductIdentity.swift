@@ -2,13 +2,13 @@
 import Foundation
 
 public enum ProductIdentity {
-  public static let version = "0.1.27"
+  public static let version = "0.1.28"
   public static let channel = "beta"
   public static let channelLabel = "Beta"
-  public static let appBuild = "217"
+  public static let appBuild = "218"
   public static let driverBuild = "207"
   public static let driverVersion = "0.1.27"
-  public static let display = "rewindDV 0.1.27 (Beta)"
+  public static let display = "rewindDV 0.1.28 (Beta)"
 
   public static func matchesHost(_ info: [String: Any]) -> Bool {
     info["CFBundleShortVersionString"] as? String == version &&

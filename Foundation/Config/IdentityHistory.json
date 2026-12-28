@@ -266,6 +266,13 @@
       "app_build": 216,
       "driver_build": 206,
       "meaning": "Signed Beta 0.1.26 with VX2000 STOP handling. Retain the matched app and driver for rollback."
+    },
+    {
+      "product_version": "0.1.27",
+      "channel": "beta",
+      "app_build": 217,
+      "driver_build": 207,
+      "meaning": "Published signed Beta 0.1.27; original App217 and Driver207. Driver207 retained for the app-only successor."
     }
   ]
 }
