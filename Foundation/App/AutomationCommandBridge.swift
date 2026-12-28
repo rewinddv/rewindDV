@@ -645,7 +645,7 @@ final class RewindDVCommandBridge {
       return multiPassState(multiPass)
     case "multi_pass.cancel": multiPass.cancel(); return multiPassState(multiPass)
     case "driver.refresh":
-      guard !RewindDVRuntimeOptions.hardwareDisabled, !model.navigationLocked,
+      guard !RewindDVRuntimeOptions.hardwareDisabled, !model.navigationLocked, !installer.isInFlight,
             !live.active, !live.busy else { throw CommandFailure.invalid("Driver refresh unavailable") }
       model.refreshDriver(); return ["accepted": true, "status": model.refreshFeedback]
     case "driver.activate":

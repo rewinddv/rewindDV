@@ -1,12 +1,12 @@
 {
   "schema_version": 1,
-  "source_revision": "d4deaf42427388eb0c9c18dda32d3eb6664f8922",
+  "source_revision": "426092e773c8f11a5e9290f812dc25bc5cb7bcfb",
   "files": [
     {
       "path": "ACKNOWLEDGMENTS.md",
       "mode": "100644",
-      "git_blob": "9eaeb6b63058a4745374fc6d9ff96c58d4b345cd",
-      "sha256": "1e044cc1986c9195378b0508931dccfd306e26413b88f3ee676de3733761d745"
+      "git_blob": "54e5aa48d6eaf885911b3216057423c9271cb4ff",
+      "sha256": "15fd3c01fb1233c6d79ae6869e36fb0b7404d79151d36db680645b566fd6f85e"
     },
     {
       "path": "ASFWDriver/ASFWDriver.cpp",
@@ -4007,14 +4007,14 @@
     {
       "path": "Foundation/App/AcknowledgmentsView.swift",
       "mode": "100644",
-      "git_blob": "82635fad2a851c9f0fd8b4818ad5f64732e28fbe",
-      "sha256": "e661446b9d1377ee289477d243f6f5c1d0fb22f7865b033bc213c6b01c3da7e7"
+      "git_blob": "b089739625cd91bd900ec9937a291a7ed32fffa2",
+      "sha256": "dbe2fda9acba9b397e9cec35dda1891ddd5488db54cee2fea23842722942dfee"
     },
     {
       "path": "Foundation/App/AutomationCommandBridge.swift",
       "mode": "100644",
-      "git_blob": "1c8c6991fb11d4f21f8e744fc2698949d7a9f439",
-      "sha256": "062eccabd33631bc5a6bc87b42a2fce0b0abac9175fd745069aebedff0b377a9"
+      "git_blob": "f44a5d0568668d488b72c5c38aec48ecf3cfb36f",
+      "sha256": "375723d95494b2c535abcea741af5d9e3c89220d81a49e994dd41d3fc84caca6"
     },
     {
       "path": "Foundation/App/AutomationStatusSnapshot.swift",
@@ -4091,8 +4091,8 @@
     {
       "path": "Foundation/App/DriverBridge.swift",
       "mode": "100644",
-      "git_blob": "85711cc90465fd931a8e89742974a5c48da43fe1",
-      "sha256": "cfd50af6cf5c3b153422c32fd652146acea224a9c48da6bfc6d156e429a803b2"
+      "git_blob": "23fd1924617a3896e47e236492ee0bac05536fc5",
+      "sha256": "28219c6786063665b4d29a917a3c413bca79f928cb144a46703ab553884ae34b"
     },
     {
       "path": "Foundation/App/DriverReadiness.swift",
@@ -4151,8 +4151,8 @@
     {
       "path": "Foundation/App/LiveMonitorModel.swift",
       "mode": "100644",
-      "git_blob": "0ffaba27e2b3084967540cc83014fc57af4d1905",
-      "sha256": "3a140433de422ba86dac2327a52b1add980fceed9b8adeff0bb15a602b821425"
+      "git_blob": "16a1fcd7ee85023a442e65e28460183f093749fa",
+      "sha256": "014381e95c5cefae37e6066ff537f76a4c3d259318f667a91ed672fd4cddbc6f"
     },
     {
       "path": "Foundation/App/LiveReceiveAtomics.c",
@@ -4313,8 +4313,8 @@
     {
       "path": "Foundation/App/RewindDVApp.swift",
       "mode": "100644",
-      "git_blob": "635b81258192ee49b58c6acc923c6a189cb71410",
-      "sha256": "84b9abefcc62e7f1415ebfa312a23ee0d9eca1f8a0ded742ae9bce7fd4d3f878"
+      "git_blob": "5e387ed514ad6f9e3023ca9ad1c8cff34bda04f9",
+      "sha256": "66e6ade091f5ca9c49468d873b88d185fe825ac524626ad1cc413b3d4e0d8dd2"
     },
     {
       "path": "Foundation/App/RewindDVSection.swift",
@@ -4331,8 +4331,8 @@
     {
       "path": "Foundation/App/SupportDiagnostics.swift",
       "mode": "100644",
-      "git_blob": "a5685487d221c008b37b4effff3cf71ce402758b",
-      "sha256": "df9c4a3672fa81dc29ab0840e50e6e034f8f57d842a7b2ab98aec54d67d3bd89"
+      "git_blob": "c01502191e4cc68bc7695945f01beb52397b5005",
+      "sha256": "6e3eebc7d5506880d99dee7fcdd6e481992d1cd2ea4cd55588e7e1689c810d99"
     },
     {
       "path": "Foundation/App/SurgeryModel.swift",
@@ -5235,6 +5235,12 @@
       "sha256": "7fe88afb1f7c19af915f8b9bec21f9a56e9c0719f2ecc37aa103e0d7243e7322"
     },
     {
+      "path": "Foundation/Sources/RewindDVMonitorCore/SanitizedCompatibilityReport.swift",
+      "mode": "100644",
+      "git_blob": "ce584c7160dfa0fbbc7002a0552a180ef25133b8",
+      "sha256": "6f529aba3bd207b3d8b1cfb4aadd88e2ba22cf30dab409f86fed3e4045df2661"
+    },
+    {
       "path": "Foundation/Sources/RewindDVMonitorCore/WorkspacePolicy.swift",
       "mode": "100644",
       "git_blob": "a2283e0131942088a3d1adbf43491c1c5ed3774e",
@@ -5531,8 +5537,8 @@
     {
       "path": "Foundation/Tests/RewindDVControlCoreTests/DriverReadinessTests.swift",
       "mode": "100644",
-      "git_blob": "6e24cdddd50d1eb160354abf12b2c78f2b7ac130",
-      "sha256": "9d20597dcd064e78bc7c711d86e57b3284fea1a592131564cff56367c76f45ef"
+      "git_blob": "205d710fccdbb86da8d27f07cc2330dfce3a047a",
+      "sha256": "970b9a33e15a8e8cd4cd84ba56a43e7796bc2ecf6538450cdca00a0e278de793"
     },
     {
       "path": "Foundation/Tests/RewindDVControlCoreTests/DriverRefreshPolicyTests.swift",
@@ -5679,6 +5685,12 @@
       "sha256": "b100393ca92bcc4931fa0897c373947450f888e34f96018fe12b86a3a2154a72"
     },
     {
+      "path": "Foundation/Tests/RewindDVMonitorCoreTests/SanitizedCompatibilityReportTests.swift",
+      "mode": "100644",
+      "git_blob": "ec81b32c68badad7862f5a6980e36981594e5329",
+      "sha256": "9d12cb44f061f549156221a556de8ab6d648d7c246fc19eb2406bce3e6aab7fd"
+    },
+    {
       "path": "Foundation/Tests/RewindDVMonitorCoreTests/WorkspacePolicyTests.swift",
       "mode": "100644",
       "git_blob": "035fabf2371c4a7b21e830bccfe7c6d9dcca6c06",
@@ -5725,6 +5737,12 @@
       "mode": "100644",
       "git_blob": "0b52584ad3671fb654cebeaf35bde2879314560b",
       "sha256": "9e35afe7f4fb886d078c935ed997c016becfced40d6f2573f3319552d7115975"
+    },
+    {
+      "path": "Foundation/Tools/CompatibilityReportRegression.swift",
+      "mode": "100644",
+      "git_blob": "e988d417b5a2a9fe7c5d27d14fabab2caebfd512",
+      "sha256": "08669123d3bb0f45c7055f65a54d6399b89c9471c5aabcb456b4912da9487bb5"
     },
     {
       "path": "Foundation/Tools/DVAuditInput.swift",
@@ -6175,6 +6193,12 @@
       "mode": "100644",
       "git_blob": "f148c63eaa0ee5e47dd648d36bc56e5297e456a9",
       "sha256": "2dc8583f29909fe2f67495b5798d3a1e62b9c55ab8d465eb127c8cd558e042b7"
+    },
+    {
+      "path": "Foundation/Tools/run-compatibility-report-regression.zsh",
+      "mode": "100755",
+      "git_blob": "43b5f3a7852b8f4a7870a0f250cff9744d65c7c9",
+      "sha256": "5adf8c224a9d8aa6f91367878fd1f8e892a552fe1b489515880ab86fd0c9d049"
     },
     {
       "path": "Foundation/Tools/run-controller-lifetime-regression.zsh",

@@ -1,5 +1,17 @@
 # Development and releases
 
+## In development
+
+[Ayo Osonowo (@ayooo1)](https://github.com/ayooo1) contributed the
+[compatibility report](https://github.com/rewinddv/rewindDV/pull/10).
+In Diagnostics, expand **Compatibility test report** to review the Markdown.
+Choose **Copy Sanitized Report** to copy the preview. Check the report for
+private details, fill in what you know and confirm the privacy checkbox
+yourself before sharing. The app does not submit a report.
+
+This feature is in the development source. The signed Beta 0.1.28 download
+predates it.
+
 ## Beta 0.1.27 — App217 / Driver207
 
 Check slow-forward support without starting tape movement. An attended trial
@@ -80,7 +92,7 @@ This host-only update fixes two inspector and file-opening issues: Capture and P
 This is a software/UI update only. It does not add physical capture qualification. PAL and whole-tape results remain tied to the earlier builds listed in [COMPATIBILITY.md](COMPATIBILITY.md#successful-pal-and-whole-tape-captures).
 
 <!-- project-status:start -->
-**Current development:** rewindDV 0.1.28 (Beta). App build 218; driver build 207. [Reviewed public source](https://github.com/rewinddv/rewindDV/tree/d4deaf42427388eb0c9c18dda32d3eb6664f8922).
+**Current development:** rewindDV 0.1.28 (Beta). App build 218; driver build 207. [Reviewed public source](https://github.com/rewinddv/rewindDV/tree/426092e773c8f11a5e9290f812dc25bc5cb7bcfb).
 
 **Latest public download:** [Beta 0.1.28 / Driver B207](https://github.com/rewinddv/rewindDV/releases/tag/beta-0.1.28) — engineering prerelease, Developer ID-signed and notarized. App build 218 retains Driver B207 (driver version 0.1.27) unchanged. Use normal macOS approval; no SIP change is required. Offline playback, Surgery and inspection require no driver activation. See the [hardware test limits](COMPATIBILITY.md) for this build.
 

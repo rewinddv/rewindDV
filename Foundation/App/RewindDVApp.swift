@@ -70,7 +70,9 @@ final class RewindDVModel: ObservableObject {
   private(set) var lastRefreshDate: Date?
   private(set) var refreshAttempts = 0
   private var refreshInFlight = false
+  private var attachmentGeneration = UUID()
   private(set) var latestDriverSnapshot: DriverSnapshot?
+  private(set) var observedDriverAttachment: SanitizedCompatibilityReport.ObservedDriverAttachment = .unobserved
   @Published var handshakeFeedback = "Device information and capabilities will be read automatically."
   private var handshakeGate = DeviceHandshakeGate()
 
@@ -418,24 +420,34 @@ final class RewindDVModel: ObservableObject {
   }
 
   func refreshDriver() {
-    guard Bundle.main.object(forInfoDictionaryKey: "RewindDVOfflineOnly") as? Bool != true else {
+    guard !RewindDVRuntimeOptions.hardwareDisabled else {
+      observedDriverAttachment = .unobserved
       detail = "Offline-only distribution: driver discovery and hardware acquisition are unavailable."
       return
     }
     guard !refreshInFlight, !isBusy, !wholeTapeActive, !externalTransportObservationActive,
       !controlLockedOut, !requiresSupervisedStop else { return }
+    let generation = attachmentGeneration
     refreshAttempts += 1
     refreshInFlight = true
     Self.readinessLog.debug("refresh_started attempt=\(self.refreshAttempts)")
     Task {
-      defer { refreshInFlight = false; lastRefreshDate = Date() }
+      defer {
+        refreshInFlight = false
+        if generation == attachmentGeneration { lastRefreshDate = Date() }
+      }
+      guard generation == attachmentGeneration else { return }
       do {
         let previousRoute = selectedRoute
         let snapshot = try await bridge.refresh()
         // A foreground operation may have started while this actor hop was
         // outstanding. Never publish its preceding snapshot over that operation.
-        guard !isBusy, !controlLockedOut, !requiresSupervisedStop else { return }
+        guard generation == attachmentGeneration, !isBusy, !controlLockedOut,
+          !requiresSupervisedStop else { return }
         latestDriverSnapshot = snapshot
+        observedDriverAttachment = Self.driverAttachment(
+          for: DriverBuildAssessment.exact,
+          requiredBuild: DriverBuildRequirement.bundled?.build)
         let nextDeckID = snapshot.decks.contains(where: { $0.guid == selectedDeckID })
           ? selectedDeckID : (snapshot.decks.count == 1 ? snapshot.decks[0].guid : nil)
         let nextRoute = snapshot.routes.first { $0.guid == nextDeckID }
@@ -462,8 +474,12 @@ final class RewindDVModel: ObservableObject {
         defer { isBusy = false }
         await automaticDeviceHandshake()
       } catch {
-        guard !isBusy, !controlLockedOut, !requiresSupervisedStop else { return }
+        guard generation == attachmentGeneration, !isBusy, !controlLockedOut,
+          !requiresSupervisedStop else { return }
         latestDriverSnapshot = nil
+        observedDriverAttachment = Self.driverAttachment(
+          for: error,
+          requiredBuild: DriverBuildRequirement.bundled?.build)
         if case DriverBridgeError.permanentSessionLockout = error { controlLockedOut = true }
         guard driverSnapshot != nil || !refreshFailed || refreshFeedback != error.localizedDescription else { return }
         driverSnapshot = nil
@@ -480,6 +496,96 @@ final class RewindDVModel: ObservableObject {
         Self.readinessLog.error("refresh_failed reason=\(error.localizedDescription, privacy: .public)")
       }
     }
+  }
+
+  private static func driverAttachment(
+    for assessment: DriverBuildAssessment?,
+    requiredBuild: UInt64?
+  ) -> SanitizedCompatibilityReport.ObservedDriverAttachment {
+    let mapped: SanitizedCompatibilityReport.ReadinessAssessment? = switch assessment {
+    case nil: nil
+    case .absent: .absent
+    case .differentBuilds(let builds): .differentBuilds(builds)
+    case .exact: .exact
+    case .ambiguous(let count): .ambiguous(count)
+    }
+    return .from(assessment: mapped, requiredBuild: requiredBuild)
+  }
+
+  static func driverAttachment(
+    for error: Error,
+    requiredBuild: UInt64?
+  ) -> SanitizedCompatibilityReport.ObservedDriverAttachment {
+    guard let bridgeError = error as? DriverBridgeError else {
+      return driverAttachment(for: nil as DriverBuildAssessment?, requiredBuild: requiredBuild)
+    }
+    switch bridgeError {
+    case .noExactRequiredBuildService:
+      return driverAttachment(for: .absent, requiredBuild: requiredBuild)
+    case .differentAttachedBuilds(let builds):
+      return driverAttachment(for: .differentBuilds(builds), requiredBuild: requiredBuild)
+    case .ambiguousRequiredBuildServices(let count):
+      return driverAttachment(for: .ambiguous(count), requiredBuild: requiredBuild)
+    case .offlineDistribution, .requiredDriverIdentityUnavailable, .serviceEnumerationFailed,
+      .registryIdentityMismatch,
+      .openFailed, .callFailed, .malformedReply, .deckNotFresh, .operatorArmRequired,
+      .commandAlreadyInFlight, .permanentSessionLockout, .receiptUnavailable:
+      return driverAttachment(for: nil as DriverBuildAssessment?, requiredBuild: requiredBuild)
+    }
+  }
+
+  func invalidateDriverAttachmentObservation() {
+    // A suspended readiness check may finish after a replacement starts.
+    attachmentGeneration = UUID()
+    observedDriverAttachment = .unobserved
+  }
+
+  /// Renders a local preview of the sanitized compatibility report using only
+  /// validated bundle metadata and already-observed readiness/session state.
+  func sanitizedCompatibilityReport(
+    live: LiveMonitorModel,
+    installerInFlight: Bool = false
+  ) -> String {
+    let info = Bundle.main.infoDictionary ?? [:]
+    let requiredBuild = SanitizedCompatibilityReport.validatedRequiredDriverBuild(from: info)
+    let mediaFormat = SanitizedCompatibilityReport.ObservedMediaFormat(
+      mediaFormats: live.mediaFormats,
+      captureElapsed: live.captureElapsed,
+      hasReceiveSession: live.hasReceiveSession)
+    let verificationSummary: SanitizedCompatibilityReport.ObservedVerificationSummary
+    if !live.hasReceiveSession || live.active || live.busy || wholeTapeActive {
+      verificationSummary = .unobserved
+    } else if let dv = live.verification {
+      verificationSummary = .dvVerified(.init(dv))
+    } else if let hdv = live.hdvVerification {
+      verificationSummary = .hdvVerified(.init(hdv))
+    } else if live.completedPostDrainStatistics {
+      verificationSummary = .unverifiedReceiveSession(.init(
+        ingestRequested: live.ingestRequested,
+        mediaFormat: mediaFormat,
+        packetsSeen: live.packetsSeen,
+        completeDVFrames: live.completeFrames,
+        knownDroppedPackets: live.knownDroppedPackets,
+        oversizedPackets: live.oversizedPackets,
+        dvAssemblerContinuityBreaks: live.continuityBreaks,
+        incompleteFrames: live.incompleteFrames,
+        rejectedPackets: live.rejectedPackets,
+        busResetObserved: live.busResetObserved))
+    } else {
+      verificationSummary = .unverifiedReceiveSession(.init(
+        ingestRequested: live.ingestRequested,
+        busResetObserved: live.busResetObserved ? true : nil))
+    }
+    return SanitizedCompatibilityReport.render(.init(
+      validatedAppVersion: SanitizedCompatibilityReport.validatedAppVersion(from: info),
+      requiredDriverBuild: requiredBuild,
+      observedDriverAttachment: installerInFlight ? .unobserved : observedDriverAttachment,
+      candidateRevisionMetadata: info["RewindDVCandidateRevision"] as? String,
+      hardwareDisabled: RewindDVRuntimeOptions.hardwareDisabled,
+      macOSVersion: ProcessInfo.processInfo.operatingSystemVersionString,
+      mediaFormat: mediaFormat,
+      verificationSummary: verificationSummary,
+      priorInterruptedSegments: live.priorResetSegmentsInJob))
   }
 
   /// Runs only inside an idle readiness transaction. The bridge separately
@@ -887,6 +993,7 @@ struct RewindDVApp: App {
       ) {
         Button("Request activation") {
           guard !model.navigationLocked, !live.active, !live.busy, !wholeTape.active, !installer.isInFlight else { return }
+          model.invalidateDriverAttachmentObservation()
           installer.submitActivation()
         }
         Button("Cancel", role: .cancel) {}
@@ -1381,6 +1488,11 @@ private struct DiagnosticsPage: View {
         }
         .accessibilityIdentifier("driver-readiness")
         AlphaDiagnosticsView(captureBusy: activationLocked || installer.isInFlight)
+        SanitizedCompatibilityReportView(
+          reportMarkdown: model.sanitizedCompatibilityReport(
+            live: live,
+            installerInFlight: installer.isInFlight))
+          .equatable()
         ArchiveSection("Transport status logs") {
           Text("Retained status logs have a 128 MiB session budget and 512 MiB storage budget. A full budget pauses passive deck observation; original logs are kept.")
             .font(.callout).foregroundStyle(.secondary)

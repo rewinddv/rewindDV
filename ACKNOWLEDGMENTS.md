@@ -17,6 +17,10 @@ Ayo also contributed the live transport and receive status indicator
 recovery handoff with upfront destination validation
 ([PR #9](https://github.com/rewinddv/rewindDV/pull/9)).
 
+Ayo designed and implemented the sanitized compatibility report in Diagnostics,
+including the Markdown preview, copy action and offline tests
+([PR #10](https://github.com/rewinddv/rewindDV/pull/10)).
+
 ## ASFireWire — driver foundation
 
 [ASFireWire](https://github.com/mrmidi/ASFireWire), copyright 2024–2026 ASFireWire

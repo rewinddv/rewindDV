@@ -3,9 +3,9 @@
   "development": {
     "application_version": "0.1.28",
     "driver_build": 207,
-    "source_revision": "d4deaf42427388eb0c9c18dda32d3eb6664f8922",
-    "state": "Signed Beta 0.1.28 includes App218, Ayo Osonowo\u2019s capture and recovery improvements, and the unchanged signed Driver207 from Beta 0.1.27.",
-    "updated_utc": "2026-12-28T22:27:42.745441+00:00",
+    "source_revision": "426092e773c8f11a5e9290f812dc25bc5cb7bcfb",
+    "state": "Ayo Osonowo contributed the sanitized compatibility report in Diagnostics. It is available in reviewed source and is not included in the signed Beta 0.1.28 download.",
+    "updated_utc": "2026-12-28T23:57:11.628897+00:00",
     "application_build": 218,
     "release_channel": "beta"
   },
