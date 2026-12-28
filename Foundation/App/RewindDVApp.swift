@@ -267,6 +267,7 @@ final class RewindDVModel: ObservableObject {
     }, update: { [weak self, weak live] report, event in
       guard let self, let live, self.monitorSource == .deck,
         self.selectedDeck?.id == deck.id, self.selectedRoute == route else { return }
+      live.observeTransportReport(report.validatedTransportState, route: route)
       switch event {
       case .playStarting:
         guard !live.active, !live.busy, !live.lockedOut else { return }
@@ -301,11 +302,16 @@ final class RewindDVModel: ObservableObject {
     }, idle: { [weak self, weak live] report in
       guard let self, let live else { return }
       if report.controlLockedOut { self.controlLockedOut = true }
+      if self.monitorSource == .deck, self.selectedDeck?.id == deck.id,
+        self.selectedRoute == route, !report.controlLockedOut, report.transportFailure == nil {
+        live.observeTransportReport(report.validatedTransportState, route: route)
+      }
       await self.sampleDeckTimecode(deck: deck, route: route,
         transport: report.validatedTransportState, receiving: live.active || live.busy,
         stopping: self.isBusy || live.awaitingTapeStop)
-    }, failed: { [weak self] reason in
+    }, failed: { [weak self, weak live] reason in
       guard let self else { return }
+      live?.invalidateTransportStatus()
       if self.bridge.controlSessionLockedOut { self.controlLockedOut = true }
       let storage = PassiveObservationRecoveryGate.isBudgetFailure(reason)
       self.passiveRecovery.failed(on: route, storageBudget: storage)
@@ -942,10 +948,12 @@ struct RewindDVApp: App {
       }
       .onChange(of: model.selectedDeckID) { _, _ in
         model.resetDeckTimecode()
+        live.invalidateTransportStatus()
         Task { await model.pauseExternalTransportObservation() }
       }
-      .onChange(of: model.selectedRoute) { _, _ in
+      .onChange(of: model.selectedRoute) { _, newRoute in
         model.resetDeckTimecode()
+        live.observeSelectedRouteChange(newRoute)
         Task { await model.pauseExternalTransportObservation() }
       }
       .onChange(of: live.active || live.busy, initial: true) { _, receiving in

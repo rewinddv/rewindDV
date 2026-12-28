@@ -20,7 +20,7 @@ application and driver source, engineering downloads, documentation, issues and
 contributions. Visit [rewinddv.com](https://rewinddv.com) for the project website.
 
 <!-- project-status:start -->
-**Current development:** rewindDV 0.1.27 (Beta). App build 217; driver build 207. [Reviewed public source](https://github.com/rewinddv/rewindDV/tree/0e1e8470acf19bbfebc228fc30d339eac6205bc0).
+**Current development:** rewindDV 0.1.27 (Beta). App build 217; driver build 207. [Reviewed public source](https://github.com/rewinddv/rewindDV/tree/bf5f5572192359ef194281ed230caf1e803c4cee).
 
 **Latest public download:** [Beta 0.1.27 / Driver B207](https://github.com/rewinddv/rewindDV/releases/tag/beta-0.1.27) — engineering prerelease, Developer ID-signed and notarized. App build 217 includes the matching driver. Use normal macOS approval; no SIP change is required. Offline playback, Surgery and inspection require no driver activation. See the [hardware test limits](COMPATIBILITY.md) for this build.
 

@@ -221,6 +221,9 @@ struct ControlAttemptReport {
   func prepareCaptureTransportPlay() {}
   func markCaptureTransportPlaying(atUptimeNanoseconds: UInt64? = nil) {}
   func confirmReceiverTapeStopped(on route: FoundationRoute) {}
+  func observeTransportReport(_ response: [UInt8]?, route: FoundationRoute, atUptimeNanoseconds: UInt64 = 0) {}
+  func invalidateTransportStatus(atUptimeNanoseconds: UInt64 = 0) {}
+  func resetCaptureStatusForBusReset(atUptimeNanoseconds: UInt64 = 0) {}
   func markCaptureTransportStopped(atUptimeNanoseconds: UInt64? = nil) {
     if bridge?.phase == .stop {
       precondition(physicalStop || (bridge?.stableStops ?? 0) >= 2,

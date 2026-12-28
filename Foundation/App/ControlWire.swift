@@ -119,6 +119,9 @@ struct FoundationRoute: Equatable, Sendable {
   let generation: UInt32
   let nodeID: UInt16
   var node: UInt8 { UInt8(nodeID & 0x3f) }
+  var routeIdentityString: String {
+    "\(guid):\(driverInstanceID):\(deviceIncarnation):\(routeEpoch):\(generation):\(nodeID)"
+  }
 
   init(data: Data) throws {
     let r = WireReader(data: data)

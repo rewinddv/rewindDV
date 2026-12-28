@@ -1,6 +1,6 @@
 {
   "schema_version": 1,
-  "source_revision": "0e1e8470acf19bbfebc228fc30d339eac6205bc0",
+  "source_revision": "bf5f5572192359ef194281ed230caf1e803c4cee",
   "files": [
     {
       "path": "ACKNOWLEDGMENTS.md",
@@ -4031,8 +4031,8 @@
     {
       "path": "Foundation/App/ControlWire.swift",
       "mode": "100644",
-      "git_blob": "94fa0d87ce35255a5e1c4665cd31f668c57a78dc",
-      "sha256": "78ff039ba863a6c1ffe582164d57cbbdc34e724c5d7285ef6887bf0cc0a9cb0b"
+      "git_blob": "ef07c01671de72ce9df3962b2ec7963f6fd704ac",
+      "sha256": "7de40a880ab4690d9b2b48a18e8b9dc8667f6ef7cbd434215a6afe4afdd95c49"
     },
     {
       "path": "Foundation/App/DVArchiveVisualReview.swift",
@@ -4151,8 +4151,8 @@
     {
       "path": "Foundation/App/LiveMonitorModel.swift",
       "mode": "100644",
-      "git_blob": "75e954d2f0e79c0d6fcc81d2a765ee8ce074936f",
-      "sha256": "7315c7f75671b045bb1a82a34b7826a4f1f6339baceea7fbf5b6194b4af5b8dd"
+      "git_blob": "0ffaba27e2b3084967540cc83014fc57af4d1905",
+      "sha256": "3a140433de422ba86dac2327a52b1add980fceed9b8adeff0bb15a602b821425"
     },
     {
       "path": "Foundation/App/LiveReceiveAtomics.c",
@@ -4313,8 +4313,8 @@
     {
       "path": "Foundation/App/RewindDVApp.swift",
       "mode": "100644",
-      "git_blob": "e56b501f3d7c0af615d0fe21db92feae82f697c3",
-      "sha256": "190f1e176e12076d0f6a575e0fa20b5ad6540bccaf14100d19184bb09ae6da32"
+      "git_blob": "4dd455549addfc93ccab4a837b2867bba825830b",
+      "sha256": "c3bf82279cf1bf767b3ff54c02c5b0291feaa3e11195a7d236d636f864fd0b9d"
     },
     {
       "path": "Foundation/App/RewindDVSection.swift",
@@ -4355,20 +4355,20 @@
     {
       "path": "Foundation/App/UnifiedMonitorWorkspace.swift",
       "mode": "100644",
-      "git_blob": "7303439e5a62e17a31fc2e47b79fd55767fcb901",
-      "sha256": "52438ab8eb534451b7c07297a4d304777b651dd5c73cd83847f6f944770acdd8"
+      "git_blob": "531252d3a3c5d5278303f59b045a6d7d97a58b2f",
+      "sha256": "8f93a1ea8f94972a209983d2cfc5c8fecdd97221ca09dace67992d350677e609"
     },
     {
       "path": "Foundation/App/WholeTapeCaptureModel.swift",
       "mode": "100644",
-      "git_blob": "939aa8b06b6548113d246cf4c59eaed4c6283eea",
-      "sha256": "4e04ec7fa7381fd8c82bde52bf36e6c5c2c7cddb1b80975a415b4c385745c78c"
+      "git_blob": "3237ea1e6bc9da350d29b9383410de94e453c50a",
+      "sha256": "b24812a7df8cbadf65e6afa9bbf6e90c7709769b17c2684c43d77529e4b3f4fc"
     },
     {
       "path": "Foundation/App/WindStopObserver.swift",
       "mode": "100644",
-      "git_blob": "cdf1863182b78257defa5e54d1bbfb94e025aa24",
-      "sha256": "2d1cfa18c5019f1471fcbd8735fd2ed31f8d81cbf6aa38743a824d4082e1bb18"
+      "git_blob": "4a83e4e8947e36f2976aab316d37a16621493555",
+      "sha256": "1e39090e14cd319c532eea0426a557e12b26daa9977d308a5911d5a3b7f3ec8e"
     },
     {
       "path": "Foundation/App/WorkspaceWindowPresentation.swift",
@@ -5169,6 +5169,12 @@
       "sha256": "6f29693a5c79834886d104cfda9e5bdfe16847d26aacd8e8506b5036081bdbc5"
     },
     {
+      "path": "Foundation/Sources/RewindDVMonitorCore/LiveCaptureStatusState.swift",
+      "mode": "100644",
+      "git_blob": "40ce55ab6d49cf02ebbb25f1cbdd93980396dc59",
+      "sha256": "b9048eec2e4d3a149a8fa8e3839e284aa71e05063b6c4e49bf977d07bbab19f7"
+    },
+    {
       "path": "Foundation/Sources/RewindDVMonitorCore/LiveDVMedia.swift",
       "mode": "100644",
       "git_blob": "6934c1e3fc582720d99299c6656518168ec9e2cf",
@@ -5613,6 +5619,12 @@
       "sha256": "9548a599c9b22421a5cf76b0e05b149fd30c7a69be45be51e22f01fe0e517533"
     },
     {
+      "path": "Foundation/Tests/RewindDVMonitorCoreTests/LiveCaptureStatusStateTests.swift",
+      "mode": "100644",
+      "git_blob": "00867b7538a3d75a184028c6b45ce187bf5b1d3e",
+      "sha256": "647cf498fb47493f170c8547de21878a81df49ef994d9836eb664cdd297daa5f"
+    },
+    {
       "path": "Foundation/Tests/RewindDVMonitorCoreTests/LiveDVMediaTests.swift",
       "mode": "100644",
       "git_blob": "f9dcafb4222ca454e85b18b83637c49b2cee44bd",
@@ -5951,8 +5963,8 @@
     {
       "path": "Foundation/Tools/OfflineWorkspaceReplay.swift.inc",
       "mode": "100644",
-      "git_blob": "ff8fa23f2f3df3eb36bb0bff8e252cd6aebaab10",
-      "sha256": "fc5646b0dc9868fb595d17935a121191a293570f57b0c6da48874f4462b06236"
+      "git_blob": "88e3f96dfe37d03f7cdf7a7060b42ff0cff7ca37",
+      "sha256": "94e9f43e80113a3c3bf2df432ba31a1c76838ecb0cb649e18d3dcad5bb594990"
     },
     {
       "path": "Foundation/Tools/PlayCallbackBindingRegression.swift",
@@ -6065,8 +6077,8 @@
     {
       "path": "Foundation/Tools/WholeTapeOrchestrationRegression.swift",
       "mode": "100644",
-      "git_blob": "86f32550974e23695bebd47a6178608d9616a83c",
-      "sha256": "d1c15551ff7d314222210f583db7b1de0e09a75015a35b985ecbc402a8cabfc1"
+      "git_blob": "b5eb88cfeeaa795022146a2b240cb24e11f48cef",
+      "sha256": "85a0335dbf8e7c1cdbf3ec3d853bc3ff6bd777ce16a343efdfd5f7364cadc437"
     },
     {
       "path": "Foundation/Tools/audit-completed-m6-capture.py",
