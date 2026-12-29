@@ -1,6 +1,6 @@
 {
   "schema_version": 1,
-  "source_revision": "426092e773c8f11a5e9290f812dc25bc5cb7bcfb",
+  "source_revision": "f3521ecdee228cb0159e638af38214e33ee77567",
   "files": [
     {
       "path": "ACKNOWLEDGMENTS.md",
@@ -4151,8 +4151,8 @@
     {
       "path": "Foundation/App/LiveMonitorModel.swift",
       "mode": "100644",
-      "git_blob": "16a1fcd7ee85023a442e65e28460183f093749fa",
-      "sha256": "014381e95c5cefae37e6066ff537f76a4c3d259318f667a91ed672fd4cddbc6f"
+      "git_blob": "9077c67062ace3837d4f28e2fb4cc701a3e17704",
+      "sha256": "6536da91607db21de881d7a310f5144a914c4e459af07bcc85718d361b2aaf64"
     },
     {
       "path": "Foundation/App/LiveReceiveAtomics.c",
@@ -4361,8 +4361,8 @@
     {
       "path": "Foundation/App/WholeTapeCaptureModel.swift",
       "mode": "100644",
-      "git_blob": "89fda00d3285623f4dc049677d34968dc6116af0",
-      "sha256": "0617c1475a52ec96e7190c37520ca26ab1071cafa06e2ddba5b47cb7743248b8"
+      "git_blob": "01e95b43ce8a82929248b9f7677691406a361d14",
+      "sha256": "c5a116c7a522fb998c152fb858031192a6bafbd09fe0d89ce2504bea0c180a81"
     },
     {
       "path": "Foundation/App/WindStopObserver.swift",
@@ -6095,8 +6095,8 @@
     {
       "path": "Foundation/Tools/WholeTapeOrchestrationRegression.swift",
       "mode": "100644",
-      "git_blob": "b5eb88cfeeaa795022146a2b240cb24e11f48cef",
-      "sha256": "85a0335dbf8e7c1cdbf3ec3d853bc3ff6bd777ce16a343efdfd5f7364cadc437"
+      "git_blob": "9d74598f3c1ee5cb8590fd9fee28c97b8a1cb9c6",
+      "sha256": "26f03716fcd51d0791397fad9b2e06eab75bfb78219eae41332421d830c3f4df"
     },
     {
       "path": "Foundation/Tools/audit-completed-m6-capture.py",
