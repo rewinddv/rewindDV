@@ -36,6 +36,7 @@ private var foundationRoot: URL {
     "primary-sidebar", "sidebar-", "page-", "workspace-page", "monitor-source",
     "monitor-time-display", "capture-elapsed-time", "transport-", "deck-selector", "capture-whole-tape",
     "start-ingest", "ingest-verification-progress", "open-verified-capture",
+    "whole-tape-gap-notification-threshold", "whole-tape-gap-advisory",
   ] {
     #expect(root.contains(identifier) || workspace.contains(identifier), "missing \(identifier)")
   }
@@ -80,4 +81,27 @@ private var foundationRoot: URL {
   #expect(!source.contains("codesign --force --sign \"$signing_identity\" \\\n+  --entitlements Foundation/Config/Driver.entitlements"))
   #expect(!source.contains("systemextensionsctl"))
   #expect(!source.contains("open \"$candidate_app\""))
+}
+
+@Test func wholeTapeGapNotificationControlsStaySessionOnlyAndVisibleOutsideCollapsedSection() throws {
+  let app = foundationRoot.appendingPathComponent("App")
+  let workspace = try String(
+    contentsOf: app.appendingPathComponent("UnifiedMonitorWorkspace.swift"), encoding: .utf8)
+  let wholeTape = try String(
+    contentsOf: app.appendingPathComponent("WholeTapeCaptureModel.swift"), encoding: .utf8)
+
+  let notices = try #require(
+    workspace.components(separatedBy: "private var transportNotices: some View {")
+      .dropFirst().first?.components(separatedBy: "private func transportButton(").first)
+  #expect(notices.contains("WholeTapeGapAdvisoryBanner"))
+
+  let ingest = try #require(
+    workspace.components(separatedBy: "private var ingestStatus: some View {")
+      .dropFirst().first)
+  #expect(ingest.contains("Notify on this Mac when finished or attention is needed"))
+  #expect(ingest.contains("Notify on this Mac after a DV gap of …"))
+  #expect(ingest.contains("whole-tape-gap-notification-threshold"))
+
+  #expect(!workspace.contains("@AppStorage(\"gapNotification"))
+  #expect(!wholeTape.contains("UserDefaults"))
 }

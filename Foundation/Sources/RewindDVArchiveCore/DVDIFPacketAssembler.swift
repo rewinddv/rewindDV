@@ -18,6 +18,12 @@ public struct DVDIFPacketAssembler: Sendable {
   private var seen: [Bool] = []
   private var blocksReceived = 0
   private var damaged = false
+  /// True whenever valid non-empty DV payload blocks arrived since the last
+  /// cleanly completed DV frame (including orphaned mid-frame blocks or a
+  /// buffered unfinished frame that leave loss counters unchanged).
+  public private(set) var hasUncompletedPayloadSinceLastFrame = false
+
+  public var hasPartialFrame: Bool { !seen.isEmpty }
 
   public init() {}
 
@@ -83,11 +89,13 @@ public struct DVDIFPacketAssembler: Sendable {
     var completed: [Data] = []
     for packetOffset in stride(from: 16 + sourceHeaderBytes, to: packet.count, by: sourceStride) {
       for blockOffset in stride(from: packetOffset, to: packetOffset + 480, by: 80) {
+        hasUncompletedPayloadSinceLastFrame = true
         let section = Int(packet[blockOffset] >> 5)
         let sequence = Int(packet[blockOffset + 1] >> 4)
         let blockNumber = Int(packet[blockOffset + 2])
         if section == 0 && sequence == 0 && blockNumber == 0 {
           discardPartial()
+          hasUncompletedPayloadSinceLastFrame = true
           let sequences = packet[blockOffset + 3] & 0x80 == 0 ? 10 : 12
           bytes = Data(repeating: 0, count: sequences * 150 * 80)
           seen = Array(repeating: false, count: sequences * 150)
@@ -119,7 +127,12 @@ public struct DVDIFPacketAssembler: Sendable {
         seen[index] = true
         blocksReceived += 1
         if blocksReceived == seen.count {
-          if !damaged { completed.append(bytes) } else { incompleteFrames &+= 1 }
+          if !damaged {
+            completed.append(bytes)
+            hasUncompletedPayloadSinceLastFrame = false
+          } else {
+            incompleteFrames &+= 1
+          }
           bytes = Data()
           seen = []
           blocksReceived = 0
@@ -143,5 +156,6 @@ public struct DVDIFPacketAssembler: Sendable {
     seen = []
     blocksReceived = 0
     damaged = false
+    hasUncompletedPayloadSinceLastFrame = false
   }
 }

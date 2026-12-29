@@ -2,6 +2,10 @@
 import Combine
 import Foundation
 
+#if canImport(RewindDVMonitorCore)
+  import RewindDVMonitorCore
+#endif
+
 struct LivePreservedFrame: Sendable {
   let bytes: Data
   let ordinal: UInt64
@@ -15,12 +19,47 @@ struct LiveReceiveBatch: Sendable {
   let assembledFrames: UInt64
   let discontinuities: UInt64
   let incompleteFrames: UInt64
+  let dvPayloadRecords: UInt64
+  let hasPartialDVFrame: Bool
+  let hasMixedOrHDVInput: Bool
+  let writerUnderPressure: Bool
+  let writerPressureObservations: UInt64
+  init(
+    status: LiveReceiveStatus,
+    frames: [LivePreservedFrame],
+    drained: Bool,
+    rejectedPackets: UInt64,
+    assembledFrames: UInt64,
+    discontinuities: UInt64,
+    incompleteFrames: UInt64,
+    dvPayloadRecords: UInt64 = 0,
+    hasPartialDVFrame: Bool = false,
+    hasMixedOrHDVInput: Bool = false,
+    writerUnderPressure: Bool = false,
+    writerPressureObservations: UInt64 = 0
+  ) {
+    self.status = status
+    self.frames = frames
+    self.drained = drained
+    self.rejectedPackets = rejectedPackets
+    self.assembledFrames = assembledFrames
+    self.discontinuities = discontinuities
+    self.incompleteFrames = incompleteFrames
+    self.dvPayloadRecords = dvPayloadRecords
+    self.hasPartialDVFrame = hasPartialDVFrame
+    self.hasMixedOrHDVInput = hasMixedOrHDVInput
+    self.writerUnderPressure = writerUnderPressure
+    self.writerPressureObservations = writerPressureObservations
+  }
   var finalDiagnosticMessage: String {
     "snapshot_phase=post_terminal_drain; complete_frames=\(assembledFrames); incomplete_frames=\(incompleteFrames); continuity_breaks=\(discontinuities); rejected_packets=\(rejectedPackets); packets_seen=\(status.packetsSeen); known_dropped_packets=\(status.dropped); oversized_packets=\(status.oversized); hardware_continuity=unknown"
   }
   func replacingFrames(_ frames: [LivePreservedFrame]) -> Self {
     Self(status: status, frames: frames, drained: drained, rejectedPackets: rejectedPackets,
-      assembledFrames: assembledFrames, discontinuities: discontinuities, incompleteFrames: incompleteFrames)
+      assembledFrames: assembledFrames, discontinuities: discontinuities, incompleteFrames: incompleteFrames,
+      dvPayloadRecords: dvPayloadRecords, hasPartialDVFrame: hasPartialDVFrame,
+      hasMixedOrHDVInput: hasMixedOrHDVInput, writerUnderPressure: writerUnderPressure,
+      writerPressureObservations: writerPressureObservations)
   }
 }
 
@@ -133,6 +172,16 @@ struct LiveReceiveBatch: Sendable {
   @Published private(set) var receiverReady = false
   @Published private(set) var captureElapsed = CaptureElapsedState()
   @Published private(set) var captureElapsedAwaitingPlay = false
+  private var latestGapCounters = DVGapNotificationCounters()
+  private var writerPressureObservations: UInt64 = 0
+  private var gapArming = DVGapArmingState()
+
+  func gapObservationSnapshot() -> DVGapObservationSnapshot {
+    DVGapObservationSnapshot(
+      status: captureStatus.state,
+      counters: latestGapCounters,
+      preObservedArming: gapArming)
+  }
 
   var captureElapsedRunning: Bool { captureElapsed.isRunning }
   var captureElapsedRecordingActive: Bool {
@@ -214,15 +263,27 @@ struct LiveReceiveBatch: Sendable {
   func observeTransportReport(
     _ response: [UInt8]?,
     route: FoundationRoute,
-    atUptimeNanoseconds instant: UInt64 = DispatchTime.now().uptimeNanoseconds
+    atUptimeNanoseconds instant: UInt64 = DispatchTime.now().uptimeNanoseconds,
+    evaluatedAtUptimeNanoseconds evaluatedAt: UInt64? = nil
   ) {
+    let evaluationInstant = evaluatedAt ?? DispatchTime.now().uptimeNanoseconds
+    // Disarm first if the prior PLAY observation had already aged past the
+    // freshness window before this poll began.
+    gapArming.observe(
+      status: captureStatus.state,
+      counters: latestGapCounters,
+      atUptimeNanoseconds: instant)
     // Evaluate freshness now, preserving the original poll time in state.
-    captureStatus.update {
+    captureStatus.update(atUptimeNanoseconds: evaluationInstant) {
       $0.observeTransport(
         response: response,
         routeIdentity: route.routeIdentityString,
         atUptimeNanoseconds: instant)
     }
+    gapArming.observe(
+      status: captureStatus.state,
+      counters: latestGapCounters,
+      atUptimeNanoseconds: evaluationInstant)
   }
 
   func invalidateTransportStatus(
@@ -231,6 +292,7 @@ struct LiveReceiveBatch: Sendable {
     captureStatus.update(atUptimeNanoseconds: instant) {
       $0.invalidateTransport()
     }
+    gapArming.disarm()
   }
 
   func observeSelectedRouteChange(
@@ -240,11 +302,15 @@ struct LiveReceiveBatch: Sendable {
     captureStatus.update(atUptimeNanoseconds: instant) {
       $0.observeRouteChange(to: route?.routeIdentityString)
     }
+    gapArming.disarm()
   }
 
   func resetCaptureStatusForBusReset(
     atUptimeNanoseconds instant: UInt64 = DispatchTime.now().uptimeNanoseconds
   ) {
+    latestGapCounters = DVGapNotificationCounters()
+    writerPressureObservations = 0
+    gapArming.reset()
     captureStatus.update(atUptimeNanoseconds: instant) {
       $0.resetForBusReset()
     }
@@ -329,6 +395,9 @@ struct LiveReceiveBatch: Sendable {
     packetsSeen = 0; knownDroppedPackets = 0; oversizedPackets = 0; completeFrames = 0; frameSampleUptime = 0
     mediaFormats = ReceiveMediaFormatEvidence()
     incompleteFrames = 0; continuityBreaks = 0; rejectedPackets = 0; deliverySkips = 0
+    latestGapCounters = DVGapNotificationCounters()
+    writerPressureObservations = 0
+    gapArming.reset()
     task = Task {
       var failed = false
       var ownsReceive = false
@@ -404,9 +473,28 @@ struct LiveReceiveBatch: Sendable {
             preview.offerPreservedFrame(frame.bytes, ordinal: frame.ordinal, sourceTimecode: frame.timecode)
           }
           let batchObservedAt = DispatchTime.now().uptimeNanoseconds
+          writerPressureObservations = max(writerPressureObservations, batch.writerPressureObservations)
+          if batch.writerUnderPressure && batch.writerPressureObservations == 0 {
+            writerPressureObservations &+= 1
+          }
+          let batchCounters = DVGapNotificationCounters(
+            knownDroppedPackets: batch.status.dropped,
+            incompleteFrames: batch.incompleteFrames,
+            continuityBreaks: batch.discontinuities,
+            rejectedPackets: batch.rejectedPackets,
+            dvPayloadRecords: batch.dvPayloadRecords,
+            hasPartialDVFrame: batch.hasPartialDVFrame,
+            writerUnderPressure: batch.writerUnderPressure,
+            writerPressureObservations: writerPressureObservations,
+            hasMixedOrHDVInput: batch.hasMixedOrHDVInput || latestGapCounters.hasMixedOrHDVInput)
+          latestGapCounters = batchCounters
           captureStatus.update(atUptimeNanoseconds: batchObservedAt) {
             $0.observeCompleteDVFrames(batch.assembledFrames, atUptimeNanoseconds: batchObservedAt)
           }
+          gapArming.observe(
+            status: captureStatus.state,
+            counters: batchCounters,
+            atUptimeNanoseconds: batchObservedAt)
           let now = ContinuousClock.now
           if now - uiUpdateTime >= .milliseconds(250) || batch.status.state != priorUIState {
             uiUpdateTime = now; priorUIState = batch.status.state
@@ -426,6 +514,18 @@ struct LiveReceiveBatch: Sendable {
             pendingDurabilityRecords = persistence.pendingRecords
             durableRecords = persistence.durableThrough
             writerUnderPressure = persistence.writerPressure
+            if persistence.writerPressure { writerPressureObservations &+= 1 }
+            latestGapCounters.writerUnderPressure = persistence.writerPressure
+            latestGapCounters.writerPressureObservations = writerPressureObservations
+            latestGapCounters.hasMixedOrHDVInput =
+              latestGapCounters.hasMixedOrHDVInput
+              || mediaFormats.isMixed
+              || mediaFormats.requiresHDVExport
+              || mediaFormats.hdvPayloadRecords > 0
+            gapArming.observe(
+              status: captureStatus.state,
+              counters: latestGapCounters,
+              atUptimeNanoseconds: DispatchTime.now().uptimeNanoseconds)
             if let failure = persistence.diagnosticFailure {
               diagnosticWarning = "Diagnostic evidence is incomplete; raw reception continues: \(failure)"
             }
@@ -510,6 +610,7 @@ struct LiveReceiveBatch: Sendable {
         finalFrame = try await bridge.endLiveReceive()
         mediaFormats = await bridge.receivedMediaFormats()
         pendingDurabilityRecords = 0; writerUnderPressure = false
+        latestGapCounters.writerUnderPressure = false
         if let final = await bridge.completedReceiveStatistics() {
           completedPostDrainStatistics = true
           packetsSeen = final.status.packetsSeen; knownDroppedPackets = final.status.dropped
@@ -554,6 +655,7 @@ struct LiveReceiveBatch: Sendable {
         resetCaptureStatusForBusReset()
       } else {
         captureStatus.update { $0.endReceive() }
+        gapArming.reset()
       }
       active = false
       if ingestRequested, !lockedOut, !failed, let flightURL {

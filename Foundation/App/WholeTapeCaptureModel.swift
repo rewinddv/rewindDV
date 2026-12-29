@@ -6,6 +6,10 @@ import Darwin
 import Foundation
 import UserNotifications
 
+#if canImport(RewindDVMonitorCore)
+  import RewindDVMonitorCore
+#endif
+
 /// Durable intent/state writes are outside the UI and receive-owner executors.
 /// Observations are linear-sized sidecars; stage checkpoints do not grow once
 /// per packet or once per poll. Recovery never executes any recorded intent.
@@ -268,8 +272,15 @@ private actor WholeTapeEvidence {
   @Published private(set) var needsAttention = false
   @Published private(set) var notificationStatus = ""
   @Published var notifyWhenFinished = true
+  @Published var gapNotificationThreshold: DVGapNotificationThreshold = .off
+  @Published private(set) var gapAdvisory: String?
+  private var activeGapNotificationThreshold: DVGapNotificationThreshold = .off
+  private var gapTracker = DVGapNotificationTracker()
   private var task: Task<Void, Never>?
   private var pendingNotification: Task<Void, Never>?
+  private var pendingGapNotification: Task<Void, Never>?
+  private var notificationPreparationTask: Task<Void, Never>?
+  private var notificationAuthorized: Bool?
   @Published private(set) var stopRequested = false
   private var stopRequestedUptime: UInt64?
   @Published private(set) var finalizing = false
@@ -295,15 +306,36 @@ private actor WholeTapeEvidence {
   private var recoveryStopped: ContinuousClock.Instant?
   @Published private(set) var recoveryBudgetStop = false
   private let sampleInterval: Duration
+  private let uptimeNanoseconds: @MainActor () -> UInt64
   private let notificationPreparationOverride: (@MainActor @Sendable () async -> Void)?
+  private let notificationAuthorizationOverride: (@MainActor @Sendable () async -> Bool)?
   private let notificationDeliveryOverride: (@MainActor @Sendable (String, String) async -> Void)?
 
   init(sampleInterval: Duration = .seconds(1),
+       uptimeNanoseconds: @escaping @MainActor () -> UInt64 = { DispatchTime.now().uptimeNanoseconds },
        notificationPreparationOverride: (@MainActor @Sendable () async -> Void)? = nil,
+       notificationAuthorizationOverride: (@MainActor @Sendable () async -> Bool)? = nil,
        notificationDeliveryOverride: (@MainActor @Sendable (String, String) async -> Void)? = nil) {
     self.sampleInterval = sampleInterval
+    self.uptimeNanoseconds = uptimeNanoseconds
     self.notificationPreparationOverride = notificationPreparationOverride
+    self.notificationAuthorizationOverride = notificationAuthorizationOverride
     self.notificationDeliveryOverride = notificationDeliveryOverride
+  }
+
+  private func setGapAdvisory(_ message: String?) {
+    if gapAdvisory != message {
+      gapAdvisory = message
+    }
+  }
+
+  private func clearGapAdvisoryAndCancelAlert(resetTracker: Bool = false) {
+    pendingGapNotification?.cancel()
+    pendingGapNotification = nil
+    setGapAdvisory(nil)
+    if resetTracker {
+      gapTracker.reset()
+    }
   }
 
   /// No Task.cancel(): a dispatched STATUS must reach its terminal result before
@@ -313,13 +345,15 @@ private actor WholeTapeEvidence {
     slowIntent?.revoke()
     stopRequested = true
     pendingNotification?.cancel()
-    stopRequestedUptime = DispatchTime.now().uptimeNanoseconds
+    clearGapAdvisoryAndCancelAlert(resetTracker: true)
+    stopRequestedUptime = uptimeNanoseconds()
     status = "STOP requested — waiting for the current deck request, then confirming mechanical stop. Reception continues until stopped."
   }
   func finishAfterPhysicalStop() {
     guard canConfirmPhysicalStop else { return }
     slowIntent?.revoke(); physicalStopConfirmed = true; stopRequested = true
     pendingNotification?.cancel()
+    clearGapAdvisoryAndCancelAlert(resetTracker: true)
   }
 
   func start(model: RewindDVModel, live: LiveMonitorModel, destination: URL, recovery: RecoveryRequest? = nil,
@@ -335,10 +369,14 @@ private actor WholeTapeEvidence {
       return
     }
     supervisedPass = recovery != nil || trial != nil
+    activeGapNotificationThreshold = supervisedPass ? .off : gapNotificationThreshold
     completedTrial = false; automaticStop = nil; slowTrial = trial; slowIntent = nil; speedSequence = .init(); slowOutcome = ""
     active = true; needsAttention = false; stopRequested = false; finalizing = false
     stopRequestedUptime = nil
     pendingNotification?.cancel(); pendingNotification = nil
+    clearGapAdvisoryAndCancelAlert(resetTracker: true)
+    notificationPreparationTask?.cancel(); notificationPreparationTask = nil
+    notificationAuthorized = nil
     notificationStatus = ""
     physicalStopConfirmed = false; receiverPrepared = false; evidenceURL = nil
     destinationAccessRoot = destination
@@ -359,6 +397,9 @@ private actor WholeTapeEvidence {
       var preparation: Task<Void, Never>?
       defer {
         preparation?.cancel()
+        notificationPreparationTask = nil
+        activeGapNotificationThreshold = .off
+        clearGapAdvisoryAndCancelAlert(resetTracker: true)
         recoveryDeadline?.cancel(); recoveryDeadline = nil
         if access { destination.stopAccessingSecurityScopedResource() }
         ProcessInfo.processInfo.endActivity(activity)
@@ -376,6 +417,7 @@ private actor WholeTapeEvidence {
         // Notification consent is optional UI work. It must never delay deck
         // preflight, REWIND, receive preparation or PLAY.
         preparation = Task { [weak self] in await self?.prepareNotification() }
+        notificationPreparationTask = preparation
         status = "Checking the selected deck without moving tape…"
         let preflight = try await model.bridge.inspectDevice(deck, tapeStateOnly: true, expectedRoute: route)
         let digest = try await save(preflight, to: evidence)
@@ -484,6 +526,7 @@ private actor WholeTapeEvidence {
               deck: deck, route: route, evidence: evidence, receiving: true)
             break
           } catch {
+            clearGapAdvisoryAndCancelAlert(resetTracker: true)
             // Gentle recovery has a separate motion budget and never reacquires
             // route authority automatically. Only an ordinary whole-tape job
             // can continue an explicitly closed bus-reset receive segment.
@@ -493,6 +536,7 @@ private actor WholeTapeEvidence {
             playback = TapeMotionEvidence(routeIdentity: Self.identity(route), direction: .forwardPlayback)
           }
         }
+        clearGapAdvisoryAndCancelAlert(resetTracker: true)
         live.confirmReceiverTapeStopped(on: route)
         model.wholeTapeStopObserved()
         motionMayPersist = false
@@ -557,6 +601,7 @@ private actor WholeTapeEvidence {
         }
         }
       } catch {
+        clearGapAdvisoryAndCancelAlert(resetTracker: true)
         if let trial, !stopRequested {
           slowOutcome = "Incomplete · \(error.localizedDescription)"
           automaticStop = "Trial \(trial.id) · \(slowOutcome)"
@@ -656,6 +701,7 @@ private actor WholeTapeEvidence {
       }
       if stopRequested { throw JobError.cancelled }
       guard live.busResetObserved else { throw originalError }
+      clearGapAdvisoryAndCancelAlert(resetTracker: true)
       live.resetCaptureStatusForBusReset()
       await live.waitForReceiveEnd()
       guard live.canReconnectAfterBusReset else {
@@ -722,18 +768,24 @@ private actor WholeTapeEvidence {
       }
       // Bound display freshness by the start of the poll. Both the bridge
       // and the journal can spend time persisting the STATUS receipt.
-      let pollStartedAt = DispatchTime.now().uptimeNanoseconds
+      let pollStartedAt = uptimeNanoseconds()
       let report: DeviceInspectionReport
       do { report = try await model.bridge.inspectDevice(deck, transportOnly: true, expectedRoute: route) }
       catch {
-        if receiving { live.invalidateTransportStatus() }
+        if receiving {
+          live.invalidateTransportStatus()
+          clearGapAdvisoryAndCancelAlert(resetTracker: true)
+        }
         if recoveryStarted != nil { recoveryForcePhysicalStop = true }
         throw error
       }
       let digest = try await save(report, to: evidence)
       if stopRequested { throw JobError.cancelled }
       guard !report.controlLockedOut, report.transportFailure == nil, report.route == route else {
-        if receiving { live.invalidateTransportStatus() }
+        if receiving {
+          live.invalidateTransportStatus()
+          clearGapAdvisoryAndCancelAlert(resetTracker: true)
+        }
         if recoveryStarted != nil { recoveryForcePhysicalStop = true }
         throw JobError.attention("Transport observation lost authority. Capture is not declared complete.")
       }
@@ -742,12 +794,13 @@ private actor WholeTapeEvidence {
         try await evidence.record(.receivedDV, digest: progress, frames: live.completeFrames)
         progressRecorded = true
       }
-      let observedAt = DispatchTime.now().uptimeNanoseconds
+      let observedAt = uptimeNanoseconds()
       if receiving {
         live.observeTransportReport(
           report.validatedTransportState,
           route: route,
-          atUptimeNanoseconds: pollStartedAt)
+          atUptimeNanoseconds: pollStartedAt,
+          evaluatedAtUptimeNanoseconds: observedAt)
       }
       let decision = gate.observe(response: report.validatedTransportState, route: gate.routeIdentity,
         receipt: report.receiptURL.path, uptimeNanoseconds: observedAt)
@@ -760,14 +813,19 @@ private actor WholeTapeEvidence {
       }
       switch decision {
       case .naturalStop:
-        if receiving { live.markCaptureTransportStopped(atUptimeNanoseconds: observedAt) }
+        if receiving {
+          clearGapAdvisoryAndCancelAlert(resetTracker: true)
+          live.markCaptureTransportStopped(atUptimeNanoseconds: observedAt)
+        }
         return digest
       case .transportFault:
+        if receiving { clearGapAdvisoryAndCancelAlert(resetTracker: true) }
         throw JobError.attention("The deck reports ejection or an emergency/dew stop, not a successful tape boundary.")
       case .stoppedWithoutObservedMotion:
         if receiving, resetRecoveryCount > 0 {
           // Two fresh STOP observations after a gap close the segmented job.
           // They cannot establish uninterrupted coverage or an absolute EOT.
+          clearGapAdvisoryAndCancelAlert(resetTracker: true)
           live.markCaptureTransportStopped(atUptimeNanoseconds: observedAt)
           return digest
         }
@@ -791,6 +849,9 @@ private actor WholeTapeEvidence {
           needsAttention = true
           status = "Transport status unavailable; raw reception continues. Missing data is never treated as end of tape."
         }
+        if receiving {
+          evaluateGapNotification(live: live, atUptimeNanoseconds: observedAt)
+        }
       }
       if !receiving, !stopRequested {
         await model.sampleDeckTimecode(deck: deck, route: route,
@@ -803,6 +864,23 @@ private actor WholeTapeEvidence {
       let interval = receiving ? sampleInterval : min(sampleInterval, .milliseconds(200))
       for _ in 0..<20 {
         if stopRequested { throw JobError.cancelled }
+        if receiving, gapAdvisory != nil {
+          let priorAnchor = gapTracker.activeAdvisory?.anchorFrameCount
+          let snapshot = live.gapObservationSnapshot()
+          let current = gapTracker.currentAdvisory(
+            threshold: activeGapNotificationThreshold,
+            status: snapshot.status,
+            counters: snapshot.counters,
+            preObservedArming: snapshot.preObservedArming,
+            stopRequested: stopRequested,
+            supervisedPass: supervisedPass,
+            atUptimeNanoseconds: uptimeNanoseconds())
+          if let current, current.anchorFrameCount == priorAnchor {
+            setGapAdvisory(current.message)
+          } else {
+            clearGapAdvisoryAndCancelAlert()
+          }
+        }
         try await Task.sleep(for: interval / 20)
       }
     }
@@ -1070,8 +1148,107 @@ private actor WholeTapeEvidence {
     if accountingFailure == nil { accountingFailure = error.localizedDescription }
   }
 
+  private var wantsMacNotifications: Bool {
+    notifyWhenFinished || activeGapNotificationThreshold != .off
+  }
+
+  private func isGapStillEligibleForDelivery(_ advisory: DVGapAdvisory, live: LiveMonitorModel) -> Bool {
+    guard active, !stopRequested, !finalizing, !supervisedPass,
+      activeGapNotificationThreshold != .off, live.active, !live.lockedOut else {
+      setGapAdvisory(nil)
+      return false
+    }
+    let snapshot = live.gapObservationSnapshot()
+    let current = gapTracker.currentAdvisory(
+      threshold: activeGapNotificationThreshold,
+      status: snapshot.status,
+      counters: snapshot.counters,
+      preObservedArming: snapshot.preObservedArming,
+      stopRequested: stopRequested,
+      supervisedPass: supervisedPass,
+      atUptimeNanoseconds: uptimeNanoseconds())
+    setGapAdvisory(current?.message)
+    return current?.anchorFrameCount == advisory.anchorFrameCount
+      && gapAdvisory == advisory.message
+  }
+
+  private func evaluateGapNotification(live: LiveMonitorModel, atUptimeNanoseconds observedAt: UInt64) {
+    let snapshot = live.gapObservationSnapshot()
+    let action = gapTracker.evaluate(
+      threshold: activeGapNotificationThreshold,
+      status: snapshot.status,
+      counters: snapshot.counters,
+      preObservedArming: snapshot.preObservedArming,
+      stopRequested: stopRequested,
+      supervisedPass: supervisedPass,
+      atUptimeNanoseconds: observedAt)
+    if let advisory = gapTracker.activeAdvisory {
+      setGapAdvisory(advisory.message)
+    } else {
+      clearGapAdvisoryAndCancelAlert()
+    }
+    if case .notifyOnce(let advisory) = action {
+      scheduleGapNotification(advisory, live: live)
+    }
+  }
+
+  // Gap alerts use their own cancellation handle so they can never cancel or
+  // replace a STOP, attention, or completion notice, while still retiring
+  // immediately if STOP is requested or the gap ends before delivery finishes.
+  private func scheduleGapNotification(_ advisory: DVGapAdvisory, live: LiveMonitorModel) {
+    pendingGapNotification?.cancel()
+    guard gapTracker.activeAdvisory?.anchorFrameCount == advisory.anchorFrameCount else { return }
+    let preparation = notificationPreparationTask
+    pendingGapNotification = Task { [weak self, weak live] in
+      if let preparation {
+        await preparation.value
+      }
+      guard !Task.isCancelled, let self, let live,
+        self.isGapStillEligibleForDelivery(advisory, live: live) else { return }
+      await self.deliverGapNotification(advisory, live: live)
+    }
+  }
+
+  private func deliverGapNotification(_ advisory: DVGapAdvisory, live: LiveMonitorModel) async {
+    guard !Task.isCancelled else { return }
+    if notificationAuthorized == false { return }
+    if let notificationDeliveryOverride {
+      await notificationDeliveryOverride(DVGapAdvisory.notificationTitle, advisory.message)
+      return
+    }
+    let center = UNUserNotificationCenter.current()
+    let authorization = await center.notificationSettings().authorizationStatus
+    guard !Task.isCancelled, isGapStillEligibleForDelivery(advisory, live: live) else { return }
+    guard authorization == .authorized else {
+      notificationAuthorized = false
+      notificationStatus = "Notifications declined; completion and advisories remain visible here"
+      return
+    }
+    let content = UNMutableNotificationContent()
+    content.title = DVGapAdvisory.notificationTitle
+    content.body = advisory.message
+    content.sound = .default
+    do {
+      try await center.add(
+        UNNotificationRequest(identifier: UUID().uuidString, content: content, trigger: nil))
+    } catch {
+      if !Task.isCancelled, isGapStillEligibleForDelivery(advisory, live: live) {
+        notificationStatus = "Notification delivery failed; gap advisory remains visible here"
+      }
+    }
+  }
+
   private func prepareNotification() async {
-    guard notifyWhenFinished, !Task.isCancelled else { return }
+    guard wantsMacNotifications, !Task.isCancelled else { return }
+    if let notificationAuthorizationOverride {
+      let allowed = await notificationAuthorizationOverride()
+      guard !Task.isCancelled else { return }
+      notificationAuthorized = allowed
+      notificationStatus = allowed
+        ? "Mac notifications enabled"
+        : "Notifications declined; completion and advisories remain visible here"
+      return
+    }
     if let notificationPreparationOverride {
       await notificationPreparationOverride()
       return
@@ -1079,9 +1256,15 @@ private actor WholeTapeEvidence {
     do {
       let allowed = try await UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound])
       guard !Task.isCancelled else { return }
-      notificationStatus = allowed ? "Mac notifications enabled" : "Notifications declined; completion remains visible here"
+      notificationAuthorized = allowed
+      notificationStatus = allowed
+        ? "Mac notifications enabled"
+        : "Notifications declined; completion and advisories remain visible here"
     } catch {
-      if !Task.isCancelled { notificationStatus = "Notifications unavailable; capture is unaffected" }
+      if !Task.isCancelled {
+        notificationAuthorized = false
+        notificationStatus = "Notifications unavailable; capture is unaffected"
+      }
     }
   }
 
@@ -1097,6 +1280,7 @@ private actor WholeTapeEvidence {
 
   private func deliverNotification(title: String, body: String) async {
     guard !Task.isCancelled else { return }
+    if notificationAuthorized == false { return }
     if let notificationDeliveryOverride {
       await notificationDeliveryOverride(title, body)
       return
