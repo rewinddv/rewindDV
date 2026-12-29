@@ -287,6 +287,8 @@ actor DriverBridge {
   private var liveAcknowledgedThrough: UInt64 = 0
   private var liveCopiedThrough: UInt64 = 0
   private var liveWriterPressure = false
+  private var liveWriterPressureEpoch: UInt64?
+  private var liveWriterPressureObservations: UInt64 = 0
   private var finalLiveStatistics: LiveReceiveBatch?
   func completedReceiveStatistics() -> LiveReceiveBatch? { finalLiveStatistics }
 
@@ -443,18 +445,29 @@ actor DriverBridge {
     if liveRing == nil, status.state != 0 {
       liveRing = try LiveReceiveRing(connection: connection.connect, status: status)
     }
+    if liveWriterPressureEpoch != liveEpoch {
+      liveWriterPressureEpoch = liveEpoch
+      liveWriterPressureObservations = 0
+    }
     let availableCapacity = LiveReceiveFlight.maximumRetainedRecords - writer.retainedRecords
     liveWriterPressure = writer.pressure || availableCapacity == 0
+    if liveWriterPressure { liveWriterPressureObservations &+= 1 }
     let records = availableCapacity > 0
       ? try liveRing?.copyAvailable(snapshot: status, limit: min(2048, availableCapacity)) ?? [] : []
     var frames: [LivePreservedFrame] = []
     if !records.isEmpty {
       let through = records.last!.sequence
       guard flight.enqueue(records) else {
+        if !liveWriterPressure { liveWriterPressureObservations &+= 1 }
         liveWriterPressure = true
         return LiveReceiveBatch(status: status, frames: [], drained: false,
           rejectedPackets: liveAssembler.rejectedPackets, assembledFrames: liveOrdinal,
-          discontinuities: liveAssembler.discontinuities, incompleteFrames: liveAssembler.incompleteFrames)
+          discontinuities: liveAssembler.discontinuities, incompleteFrames: liveAssembler.incompleteFrames,
+          dvPayloadRecords: liveMediaFormats.dvPayloadRecords,
+          hasPartialDVFrame: liveAssembler.hasUncompletedPayloadSinceLastFrame || liveAssembler.hasPartialFrame,
+          hasMixedOrHDVInput: liveMediaFormats.isMixed || liveMediaFormats.requiresHDVExport || liveMediaFormats.hdvPayloadRecords > 0,
+          writerUnderPressure: liveWriterPressure,
+          writerPressureObservations: liveWriterPressureObservations)
       }
       liveRing?.copied(through: through)
       liveCopiedThrough = through
@@ -493,7 +506,12 @@ actor DriverBridge {
       // A full batch may already have been replenished while synchronizing.
       drained: records.isEmpty && writer.idle && status.writeSequence == liveAcknowledgedThrough,
       rejectedPackets: liveAssembler.rejectedPackets, assembledFrames: liveOrdinal,
-      discontinuities: liveAssembler.discontinuities, incompleteFrames: liveAssembler.incompleteFrames)
+      discontinuities: liveAssembler.discontinuities, incompleteFrames: liveAssembler.incompleteFrames,
+      dvPayloadRecords: liveMediaFormats.dvPayloadRecords,
+      hasPartialDVFrame: liveAssembler.hasUncompletedPayloadSinceLastFrame || liveAssembler.hasPartialFrame,
+      hasMixedOrHDVInput: liveMediaFormats.isMixed || liveMediaFormats.requiresHDVExport || liveMediaFormats.hdvPayloadRecords > 0,
+      writerUnderPressure: liveWriterPressure,
+      writerPressureObservations: liveWriterPressureObservations)
   }
 
   func recordMonitorDiagnostics(_ message: String) throws {
@@ -560,7 +578,12 @@ actor DriverBridge {
           liveAssembler.finish()
           let finalStatistics = LiveReceiveBatch(status: finalStatus, frames: [], drained: true,
             rejectedPackets: liveAssembler.rejectedPackets, assembledFrames: liveOrdinal,
-            discontinuities: liveAssembler.discontinuities, incompleteFrames: liveAssembler.incompleteFrames)
+            discontinuities: liveAssembler.discontinuities, incompleteFrames: liveAssembler.incompleteFrames,
+            dvPayloadRecords: liveMediaFormats.dvPayloadRecords,
+            hasPartialDVFrame: liveAssembler.hasUncompletedPayloadSinceLastFrame || liveAssembler.hasPartialFrame,
+            hasMixedOrHDVInput: liveMediaFormats.isMixed || liveMediaFormats.requiresHDVExport || liveMediaFormats.hdvPayloadRecords > 0,
+            writerUnderPressure: liveWriterPressure,
+            writerPressureObservations: liveWriterPressureObservations)
           _ = liveFlight?.event("receive_final_statistics", message: finalStatistics.finalDiagnosticMessage
             + "; dv_payload_records=\(liveMediaFormats.dvPayloadRecords); hdv_payload_records=\(liveMediaFormats.hdvPayloadRecords); hdv_claimed_payload_records=\(liveMediaFormats.hdvClaimedPayloadRecords); mixed_media=\(liveMediaFormats.isMixed)")
           // The verifier requires final status immediately before receive_closed.

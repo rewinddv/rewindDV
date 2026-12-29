@@ -105,6 +105,7 @@ public struct LiveCaptureStatusState: Equatable, Sendable {
   public private(set) var lastCompleteDVFrameAtNanoseconds: UInt64?
   public private(set) var hasObservedCompleteDVFrame = false
   public private(set) var hasObservedCompleteDVFrameDuringConfirmedPlay = false
+  public private(set) var lastCompleteDVFrameArrivedDuringConfirmedPlay = false
 
   public init(
     transportStaleAfterNanoseconds: UInt64 = Self.defaultTransportStaleAfterNanoseconds,
@@ -166,6 +167,7 @@ public struct LiveCaptureStatusState: Equatable, Sendable {
     lastCompleteDVFrameAtNanoseconds = nil
     hasObservedCompleteDVFrame = false
     hasObservedCompleteDVFrameDuringConfirmedPlay = false
+    lastCompleteDVFrameArrivedDuringConfirmedPlay = false
   }
 
   public mutating func endReceive() {
@@ -185,6 +187,7 @@ public struct LiveCaptureStatusState: Equatable, Sendable {
     lastCompleteDVFrameAtNanoseconds = nil
     hasObservedCompleteDVFrame = false
     hasObservedCompleteDVFrameDuringConfirmedPlay = false
+    lastCompleteDVFrameArrivedDuringConfirmedPlay = false
   }
 
   public mutating func observeRouteChange(to newRouteIdentity: String?) {
@@ -235,7 +238,9 @@ public struct LiveCaptureStatusState: Equatable, Sendable {
     completeDVFrames = count
     hasObservedCompleteDVFrame = true
     lastCompleteDVFrameAtNanoseconds = instant
-    if effectiveDeckMotion(atUptimeNanoseconds: instant) == .play {
+    let confirmedPlay = effectiveDeckMotion(atUptimeNanoseconds: instant) == .play
+    lastCompleteDVFrameArrivedDuringConfirmedPlay = confirmedPlay
+    if confirmedPlay {
       hasObservedCompleteDVFrameDuringConfirmedPlay = true
     }
   }

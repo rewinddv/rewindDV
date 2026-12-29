@@ -6,6 +6,7 @@ output=$1
 xcrun swiftc -swift-version 6 -parse-as-library -O \
   Foundation/Tools/WholeTapeOrchestrationRegression.swift \
   Foundation/App/{WholeTapeCaptureModel,ControlWire,InspectorWire,AVCSpecificationCatalog}.swift \
+  Foundation/Sources/RewindDVMonitorCore/*.swift \
   Foundation/Sources/RewindDVArchiveCore/*.swift \
   -o "$output/WholeTapeOrchestrationRegression"
 "$output/WholeTapeOrchestrationRegression"

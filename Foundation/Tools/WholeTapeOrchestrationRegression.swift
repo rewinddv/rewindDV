@@ -35,7 +35,8 @@ struct ControlAttemptReport {
     operatorZero, operatorOther, operatorFailedVerification, operatorMissingVerification, operatorHDV, journalWriteFailure,
     preflightStop, rewindStop, pendingStatusStop, finalizationStop,
     recoveryBounded, recoveryStatusGap, recoveryUncertainPlay, recoveryRouteLoss,
-    recoveryStopFailure, recoveryEarlyStop, recoveryNaturalStop, recoveryNoAdmission, recoveryJournalWriteFailure }
+    recoveryStopFailure, recoveryEarlyStop, recoveryNaturalStop, recoveryNoAdmission, recoveryJournalWriteFailure,
+    gapScripted }
   let scenario: Scenario, parent: URL
   var route: FoundationRoute
   var reconnectQueries = 0
@@ -49,6 +50,8 @@ struct ControlAttemptReport {
   var lastStatusReturnedAt: UInt64 = 0
   var stableStops = 0
   var live: LiveMonitorModel?
+  var scriptedPlayStep: ((Int) -> [UInt8]?)?
+  var onNonPlayInspect: (() -> Void)?
   init(_ scenario: Scenario, route: FoundationRoute, parent: URL) {
     self.scenario = scenario; self.route = route; self.parent = parent
   }
@@ -84,6 +87,7 @@ struct ControlAttemptReport {
     }
     try await Task.sleep(for: .milliseconds(20))
     phaseQueries += 1
+    if phase != .play { onNonPlayInspect?() }
     var response: [UInt8]? = [0x0c, 0x20, 0xc4, 0x60]
     if phase == .rewind, phaseQueries == 1, scenario != .alreadyBOT, scenario != .uncorroboratedBOT {
       response = [0x0c,0x20,0xc4,0x65]
@@ -111,6 +115,8 @@ struct ControlAttemptReport {
         response = [0x0c,0x20,0xc3,0x75]
       case .recoveryStatusGap: response = nil
       case .recoveryNoAdmission: preconditionFailure("Refused reservation cannot PLAY")
+      case .gapScripted:
+        response = scriptedPlayStep?(phaseQueries) ?? [0x0c, 0x20, 0xc4, 0x60]
       }
     }
     if slowTest, let phase, phase == .play || phase.isSlow {
@@ -227,15 +233,56 @@ struct ControlAttemptReport {
   func confirmReceiverTapeStopped(on route: FoundationRoute) {}
   var lateReportCount = 0
   var reportCount = 0
-  func observeTransportReport(_ response: [UInt8]?, route: FoundationRoute, atUptimeNanoseconds: UInt64 = 0) {
+  var captureStatus = LiveCaptureStatusState()
+  var gapCounters = DVGapNotificationCounters()
+  var gapArming = DVGapArmingState()
+  var syntheticUptime: UInt64 = 0
+  func observeTransportReport(
+    _ response: [UInt8]?,
+    route: FoundationRoute,
+    atUptimeNanoseconds: UInt64 = 0,
+    evaluatedAtUptimeNanoseconds: UInt64? = nil
+  ) {
     guard let bridge else { return }
     reportCount += 1
     if atUptimeNanoseconds == 0 || atUptimeNanoseconds > bridge.lastStatusReturnedAt {
       lateReportCount += 1
     }
+    let evaluationInstant = evaluatedAtUptimeNanoseconds ?? atUptimeNanoseconds
+    gapArming.observe(status: captureStatus, counters: gapCounters, atUptimeNanoseconds: atUptimeNanoseconds)
+    captureStatus.observeTransport(
+      response: response,
+      routeIdentity: route.routeIdentityString,
+      atUptimeNanoseconds: atUptimeNanoseconds)
+    gapArming.observe(status: captureStatus, counters: gapCounters, atUptimeNanoseconds: evaluationInstant)
   }
-  func invalidateTransportStatus(atUptimeNanoseconds: UInt64 = 0) {}
-  func resetCaptureStatusForBusReset(atUptimeNanoseconds: UInt64 = 0) {}
+  func invalidateTransportStatus(atUptimeNanoseconds: UInt64 = 0) {
+    captureStatus.invalidateTransport()
+    gapArming.disarm()
+  }
+  func resetCaptureStatusForBusReset(atUptimeNanoseconds: UInt64 = 0) {
+    captureStatus.resetForBusReset()
+    gapCounters = .init()
+    gapArming.reset()
+  }
+  func recordSyntheticBatch(
+    completeDVFrames: UInt64? = nil,
+    counters: DVGapNotificationCounters? = nil,
+    atUptimeNanoseconds instant: UInt64
+  ) {
+    if let counters { gapCounters = counters }
+    if let completeDVFrames {
+      completeFrames = completeDVFrames
+      captureStatus.observeCompleteDVFrames(completeDVFrames, atUptimeNanoseconds: instant)
+    }
+    gapArming.observe(status: captureStatus, counters: gapCounters, atUptimeNanoseconds: instant)
+  }
+  func gapObservationSnapshot() -> DVGapObservationSnapshot {
+    DVGapObservationSnapshot(
+      status: captureStatus,
+      counters: gapCounters,
+      preObservedArming: gapArming)
+  }
   func markCaptureTransportStopped(atUptimeNanoseconds: UInt64? = nil) {
     if bridge?.phase == .stop {
       precondition(physicalStop || (bridge?.stableStops ?? 0) >= 2,
@@ -249,6 +296,8 @@ struct ControlAttemptReport {
     precondition((bridge.stableStops >= 2 || receiveStarts > 0) && expectedRoute == bridge.route)
     receiveStarts += 1; busResetObserved = false; hasReceiveSession = true; verification = nil
     flightURL = try! CaptureDirectory.create(parent: ingestParent!, kind: .wholeTapePayload)
+    captureStatus.beginReceive(routeIdentity: expectedRoute?.routeIdentityString, atUptimeNanoseconds: syntheticUptime)
+    gapCounters = .init(); gapArming.reset()
     active = true; receiverReady = true
     if receiveStarts > 1 { bridge.phaseQueries = 0 }
     if bridge.scenario == .busResetDuringRearm && receiveStarts == 2 {
@@ -500,7 +549,550 @@ struct ControlAttemptReport {
     }
     try await recoveryScenarios()
     try await simulatedSlow()
+    try await gapNotificationScenarios()
     print("NO DRIVER, HARDWARE, DV OUTPUT, NOTIFICATION DELIVERY OR TAPE COMMANDS WERE USED")
+  }
+
+  @MainActor static func gapNotificationScenarios() async throws {
+    let oneSecond: UInt64 = 1_000_000_000
+    let play: [UInt8] = [0x0c, 0x20, 0xc3, 0x75]
+    let stop: [UInt8] = [0x0c, 0x20, 0xc4, 0x60]
+
+    func makeHarness() throws -> (URL, DriverBridge, RewindDVModel, LiveMonitorModel) {
+      let parent = FileManager.default.temporaryDirectory.appendingPathComponent("RewindDV-offline-gap-\(UUID())")
+      try FileManager.default.createDirectory(at: parent, withIntermediateDirectories: false)
+      var bytes = Data(repeating: 0, count: 48)
+      func put<T: FixedWidthInteger>(_ value: T, _ offset: Int) {
+        var little = value.littleEndian
+        withUnsafeBytes(of: &little) { bytes.replaceSubrange(offset..<(offset + $0.count), with: $0) }
+      }
+      put(UInt32(1), 0); put(UInt32(48), 4)
+      for offset in [8, 16, 24, 32] { put(UInt64(1), offset) }
+      put(UInt32(1), 40); put(UInt16(1), 44)
+      let bridge = DriverBridge(.gapScripted, route: try FoundationRoute(data: bytes), parent: parent)
+      let model = RewindDVModel(bridge), live = LiveMonitorModel()
+      return (parent, bridge, model, live)
+    }
+
+    @MainActor final class SyntheticPlayClock {
+      var now: UInt64 = 0
+      private var playPoll = 0
+      private var awaitingObservedAt = false
+      let schedule: (Int, UInt64) -> UInt64
+
+      init(bridge: DriverBridge, live: LiveMonitorModel, schedule: @escaping (Int, UInt64) -> UInt64) {
+        self.schedule = schedule
+        bridge.onNonPlayInspect = { [weak self] in
+          guard let self else { return }
+          self.now += 10_000_000
+          live.syntheticUptime = self.now
+        }
+      }
+
+      func sample(bridge: DriverBridge) -> UInt64 {
+        guard bridge.phase == .play else {
+          awaitingObservedAt = false
+          return now
+        }
+        if !bridge.statusPending {
+          if !awaitingObservedAt && bridge.phaseQueries == playPoll {
+            playPoll += 1
+            awaitingObservedAt = true
+            now = schedule(playPoll, now)
+          } else if awaitingObservedAt && bridge.phaseQueries == playPoll {
+            awaitingObservedAt = false
+          }
+        }
+        return now
+      }
+    }
+
+    // 1. All four preference combinations:
+    //    (notifyWhenFinished: false/true) x (gapNotificationThreshold: .off/.minutes1)
+    for (finishEnabled, threshold) in [
+      (false, DVGapNotificationThreshold.off),
+      (true, .off),
+      (false, .minutes1),
+      (true, .minutes1),
+    ] {
+      let (parent, bridge, model, live) = try makeHarness()
+      let clock = SyntheticPlayClock(bridge: bridge, live: live) { step, current in
+        step <= 17 ? UInt64(step) * 4 * oneSecond : current + 2 * oneSecond
+      }
+      var prepared = 0
+      var delivered: [(String, String)] = []
+      var sawInAppAdvisory = false
+      var jobRef: WholeTapeCaptureModel?
+      let job = WholeTapeCaptureModel(
+        sampleInterval: .milliseconds(4),
+        uptimeNanoseconds: { clock.sample(bridge: bridge) },
+        notificationAuthorizationOverride: {
+          prepared += 1
+          return true
+        },
+        notificationDeliveryOverride: { title, body in
+          delivered.append((title, body))
+        })
+      jobRef = job
+      precondition(job.gapNotificationThreshold == .off && job.gapAdvisory == nil)
+      job.notifyWhenFinished = finishEnabled
+      job.gapNotificationThreshold = threshold
+
+      bridge.scriptedPlayStep = { step in
+        if jobRef?.gapAdvisory != nil { sawInAppAdvisory = true }
+        switch step {
+        case 1:
+          live.captureStatus.observeTransport(response: play, routeIdentity: bridge.route.routeIdentityString, atUptimeNanoseconds: clock.now)
+          live.recordSyntheticBatch(
+            completeDVFrames: 30,
+            counters: DVGapNotificationCounters(dvPayloadRecords: 7_500),
+            atUptimeNanoseconds: clock.now)
+          return play
+        case 2...17:
+          return play
+        default:
+          return stop
+        }
+      }
+
+      job.start(model: model, live: live, destination: parent)
+      let deadline = ContinuousClock.now.advanced(by: .seconds(10))
+      while job.active && ContinuousClock.now < deadline {
+        try await Task.sleep(for: .milliseconds(4))
+      }
+      try await Task.sleep(for: .milliseconds(30))
+      precondition(!job.active && !live.active && job.gapAdvisory == nil)
+      let expectedPrepared = (finishEnabled || threshold != .off) ? 1 : 0
+      precondition(prepared == expectedPrepared, "Expected \(expectedPrepared) permission prep, got \(prepared)")
+      let gapAlerts = delivered.filter { $0.0 == DVGapAdvisory.notificationTitle }
+      let finishAlerts = delivered.filter { $0.0 != DVGapAdvisory.notificationTitle }
+      precondition(gapAlerts.count == (threshold == .off ? 0 : 1), "Unexpected gap alerts: \(gapAlerts)")
+      precondition(sawInAppAdvisory == (threshold != .off), "Unexpected in-app advisory visibility")
+      precondition(finishAlerts.count == (finishEnabled ? 1 : 0), "Unexpected finish alerts: \(finishAlerts)")
+      if let gapBody = gapAlerts.first?.1 {
+        precondition(gapBody == "Deck reports PLAY. No complete DV frames for 1 minute. Capture is still running.")
+      }
+      print("OFFLINE_GAP_PREFS_PASS finish=\(finishEnabled) threshold=\(threshold.displayTitle)")
+    }
+
+    // 2. Blank leader, loss+progress together (loss wins), partial DV payload with
+    //    flat counters, writer pressure requiring subsequent clean frame to rearm,
+    //    stale PLAY disarming, exact threshold (-1ns vs exact), and resumed frames.
+    do {
+      let (parent, bridge, model, live) = try makeHarness()
+      let clock = SyntheticPlayClock(bridge: bridge, live: live) { step, current in
+        switch step {
+        case 1...17: UInt64(step) * 4 * oneSecond
+        case 18: 72 * oneSecond
+        case 19...34: UInt64(72 + (step - 18) * 4) * oneSecond
+        case 35: 140 * oneSecond
+        case 36: 144 * oneSecond
+        case 37...51: UInt64(144 + (step - 36) * 4) * oneSecond
+        case 52: 208 * oneSecond
+        case 53: 212 * oneSecond
+        case 54...68: UInt64(212 + (step - 53) * 4) * oneSecond
+        case 69: 276 * oneSecond
+        case 70: 283 * oneSecond // >5s jump since 276s -> stale PLAY disarms!
+        case 71...85: UInt64(283 + (step - 70) * 4) * oneSecond
+        case 86: 348 * oneSecond
+        case 87...100: UInt64(348 + (step - 86) * 4) * oneSecond // step 100 = 404s
+        case 101: 408 * oneSecond - 1 // 1ns before 1-minute threshold (3.999999999s after 404s)
+        case 102: 408 * oneSecond // exact 1-minute threshold
+        case 103: 412 * oneSecond
+        case 104: 416 * oneSecond
+        default: current + 2 * oneSecond
+        }
+      }
+      var delivered: [(String, String)] = []
+      var advisoryByStep: [Int: String] = [:]
+      var jobRef: WholeTapeCaptureModel?
+      let job = WholeTapeCaptureModel(
+        sampleInterval: .milliseconds(4),
+        uptimeNanoseconds: { clock.sample(bridge: bridge) },
+        notificationAuthorizationOverride: { true },
+        notificationDeliveryOverride: { title, body in delivered.append((title, body)) })
+      jobRef = job
+      job.notifyWhenFinished = false
+      job.gapNotificationThreshold = .minutes1
+
+      bridge.scriptedPlayStep = { step in
+        if step > 1, let adv = jobRef?.gapAdvisory { advisoryByStep[step - 1] = adv }
+        switch step {
+        case 1...17:
+          return play
+        case 18:
+          live.captureStatus.observeTransport(response: play, routeIdentity: bridge.route.routeIdentityString, atUptimeNanoseconds: clock.now)
+          live.recordSyntheticBatch(
+            completeDVFrames: 10,
+            counters: DVGapNotificationCounters(incompleteFrames: 1, dvPayloadRecords: 2_500),
+            atUptimeNanoseconds: clock.now)
+          return play
+        case 19...34:
+          return play
+        case 35:
+          live.captureStatus.observeTransport(response: play, routeIdentity: bridge.route.routeIdentityString, atUptimeNanoseconds: clock.now)
+          live.recordSyntheticBatch(
+            completeDVFrames: 20,
+            counters: DVGapNotificationCounters(incompleteFrames: 1, dvPayloadRecords: 5_000),
+            atUptimeNanoseconds: clock.now)
+          return play
+        case 36:
+          live.recordSyntheticBatch(
+            counters: DVGapNotificationCounters(incompleteFrames: 1, dvPayloadRecords: 5_040),
+            atUptimeNanoseconds: clock.now)
+          return play
+        case 37...51:
+          return play
+        case 52:
+          live.captureStatus.observeTransport(response: play, routeIdentity: bridge.route.routeIdentityString, atUptimeNanoseconds: clock.now)
+          live.recordSyntheticBatch(
+            completeDVFrames: 30,
+            counters: DVGapNotificationCounters(incompleteFrames: 1, dvPayloadRecords: 7_500),
+            atUptimeNanoseconds: clock.now)
+          return play
+        case 53:
+          live.recordSyntheticBatch(
+            counters: DVGapNotificationCounters(
+              incompleteFrames: 1, dvPayloadRecords: 7_500,
+              writerUnderPressure: true, writerPressureObservations: 1),
+            atUptimeNanoseconds: clock.now)
+          live.recordSyntheticBatch(
+            counters: DVGapNotificationCounters(
+              incompleteFrames: 1, dvPayloadRecords: 7_500,
+              writerUnderPressure: false, writerPressureObservations: 1),
+            atUptimeNanoseconds: clock.now)
+          return play
+        case 54...68:
+          return play
+        case 69:
+          live.captureStatus.observeTransport(response: play, routeIdentity: bridge.route.routeIdentityString, atUptimeNanoseconds: clock.now)
+          live.recordSyntheticBatch(
+            completeDVFrames: 40,
+            counters: DVGapNotificationCounters(
+              incompleteFrames: 1, dvPayloadRecords: 10_000, writerPressureObservations: 1),
+            atUptimeNanoseconds: clock.now)
+          return play
+        case 70...85:
+          return play
+        case 86:
+          live.captureStatus.observeTransport(response: play, routeIdentity: bridge.route.routeIdentityString, atUptimeNanoseconds: clock.now)
+          live.recordSyntheticBatch(
+            completeDVFrames: 50,
+            counters: DVGapNotificationCounters(
+              incompleteFrames: 1, dvPayloadRecords: 12_500, writerPressureObservations: 1),
+            atUptimeNanoseconds: clock.now)
+          return play
+        case 87...103:
+          return play
+        case 104:
+          live.captureStatus.observeTransport(response: play, routeIdentity: bridge.route.routeIdentityString, atUptimeNanoseconds: clock.now)
+          live.recordSyntheticBatch(
+            completeDVFrames: 80,
+            counters: DVGapNotificationCounters(
+              incompleteFrames: 1, dvPayloadRecords: 20_000, writerPressureObservations: 1),
+            atUptimeNanoseconds: clock.now)
+          return play
+        default:
+          return stop
+        }
+      }
+
+      job.start(model: model, live: live, destination: parent)
+      let deadline = ContinuousClock.now.advanced(by: .seconds(15))
+      while job.active && ContinuousClock.now < deadline {
+        try await Task.sleep(for: .milliseconds(4))
+      }
+      try await Task.sleep(for: .milliseconds(30))
+      precondition(!job.active && !live.active && bridge.commands == [.rewind, .play])
+      for suppressedStep in 1...101 {
+        precondition(advisoryByStep[suppressedStep] == nil, "Unexpected advisory at step \(suppressedStep)")
+      }
+      precondition(advisoryByStep[102] == "Deck reports PLAY. No complete DV frames for 1 minute. Capture is still running.")
+      precondition(advisoryByStep[103] == advisoryByStep[102])
+      precondition(advisoryByStep[104] == nil, "Resumed frames must clear advisory")
+      precondition(delivered.count == 1, "Expected exactly 1 delivery, got \(delivered)")
+      print("OFFLINE_GAP_SUPPRESSION_REARM_PASS")
+    }
+
+    // 3a. Denied permission: zero Mac alerts, status recorded, in-app advisory still shown.
+    do {
+      let (parent, bridge, model, live) = try makeHarness()
+      let clock = SyntheticPlayClock(bridge: bridge, live: live) { step, current in
+        step <= 17 ? UInt64(step) * 4 * oneSecond : current + 2 * oneSecond
+      }
+      var delivered = 0
+      var sawInAppAdvisory = false
+      var jobRef: WholeTapeCaptureModel?
+      let job = WholeTapeCaptureModel(
+        sampleInterval: .milliseconds(4),
+        uptimeNanoseconds: { clock.sample(bridge: bridge) },
+        notificationAuthorizationOverride: { false },
+        notificationDeliveryOverride: { _, _ in delivered += 1 })
+      jobRef = job
+      job.notifyWhenFinished = true
+      job.gapNotificationThreshold = .minutes1
+
+      bridge.scriptedPlayStep = { step in
+        if jobRef?.gapAdvisory != nil { sawInAppAdvisory = true }
+        switch step {
+        case 1:
+          live.captureStatus.observeTransport(response: play, routeIdentity: bridge.route.routeIdentityString, atUptimeNanoseconds: clock.now)
+          live.recordSyntheticBatch(completeDVFrames: 25, counters: .init(dvPayloadRecords: 6_250), atUptimeNanoseconds: clock.now)
+          return play
+        case 2...17:
+          return play
+        default:
+          return stop
+        }
+      }
+
+      job.start(model: model, live: live, destination: parent)
+      let deadline = ContinuousClock.now.advanced(by: .seconds(10))
+      while job.active && ContinuousClock.now < deadline {
+        try await Task.sleep(for: .milliseconds(4))
+      }
+      try await Task.sleep(for: .milliseconds(30))
+      precondition(!job.active && delivered == 0 && sawInAppAdvisory)
+      precondition(job.notificationStatus.contains("declined"))
+      print("OFFLINE_GAP_DENIED_PERMISSION_PASS")
+    }
+
+    // 3b. Delayed permission: in-app advisory appears immediately while permission
+    //     is still pending; if the gap ends before permission resolves, the delayed
+    //     callback never sends a stale alert; a later eligible gap alerts normally.
+    do {
+      let (parent, bridge, model, live) = try makeHarness()
+      let clock = SyntheticPlayClock(bridge: bridge, live: live) { step, current in
+        switch step {
+        case 1...17: UInt64(step) * 4 * oneSecond
+        case 18...32: UInt64(68 + (step - 17) * 4) * oneSecond
+        default: current + 2 * oneSecond
+        }
+      }
+      let heldPermission = HeldNotification()
+      var delivered: [(String, String)] = []
+      var sawAdvisoryWhilePermissionPending = false
+      var releasePermissionNow = false
+      var permissionReleased = false
+      var jobRef: WholeTapeCaptureModel?
+      let job = WholeTapeCaptureModel(
+        sampleInterval: .milliseconds(4),
+        uptimeNanoseconds: { clock.sample(bridge: bridge) },
+        notificationAuthorizationOverride: {
+          await heldPermission.hold()
+          return true
+        },
+        notificationDeliveryOverride: { title, body in delivered.append((title, body)) })
+      jobRef = job
+      job.notifyWhenFinished = false
+      job.gapNotificationThreshold = .minutes1
+
+      bridge.scriptedPlayStep = { step in
+        switch step {
+        case 1:
+          live.captureStatus.observeTransport(response: play, routeIdentity: bridge.route.routeIdentityString, atUptimeNanoseconds: clock.now)
+          live.recordSyntheticBatch(completeDVFrames: 20, counters: .init(dvPayloadRecords: 5_000), atUptimeNanoseconds: clock.now)
+          return play
+        case 2...16:
+          return play
+        case 17:
+          sawAdvisoryWhilePermissionPending = heldPermission.pending && jobRef?.gapAdvisory != nil
+          live.captureStatus.observeTransport(response: play, routeIdentity: bridge.route.routeIdentityString, atUptimeNanoseconds: clock.now)
+          live.recordSyntheticBatch(completeDVFrames: 60, counters: .init(dvPayloadRecords: 15_000), atUptimeNanoseconds: clock.now)
+          releasePermissionNow = true
+          return play
+        case 18...32:
+          return play
+        default:
+          return stop
+        }
+      }
+
+      job.start(model: model, live: live, destination: parent)
+      let deadline = ContinuousClock.now.advanced(by: .seconds(10))
+      while job.active && ContinuousClock.now < deadline {
+        if releasePermissionNow && !permissionReleased && heldPermission.pending {
+          permissionReleased = true
+          let cancelled = await heldPermission.release()
+          precondition(!cancelled, "Job is still active; permission task itself was not cancelled")
+          try await Task.sleep(for: .milliseconds(10))
+          precondition(delivered.isEmpty, "Delayed permission must never send an alert for Gap 1 after it ended")
+        }
+        try await Task.sleep(for: .milliseconds(4))
+      }
+      try await Task.sleep(for: .milliseconds(30))
+      precondition(!job.active && sawAdvisoryWhilePermissionPending && permissionReleased)
+      precondition(delivered.count == 1, "Expected only Gap 2 to deliver after delayed permission, got \(delivered)")
+      print("OFFLINE_GAP_DELAYED_PERMISSION_PASS")
+    }
+
+    // 3c. Simultaneous STOP wins: cancels a suspended gap delivery without waiting,
+    //     clears gapAdvisory immediately, and never cancels or replaces the separate
+    //     terminal "Tape job stopped" notification.
+    do {
+      let (parent, bridge, model, live) = try makeHarness()
+      let clock = SyntheticPlayClock(bridge: bridge, live: live) { step, _ in
+        UInt64(step) * 4 * oneSecond
+      }
+      let heldGapAlert = HeldNotification()
+      let terminalStopAlert = HeldNotification()
+      let job = WholeTapeCaptureModel(
+        sampleInterval: .milliseconds(4),
+        uptimeNanoseconds: { clock.sample(bridge: bridge) },
+        notificationAuthorizationOverride: { true },
+        notificationDeliveryOverride: { title, _ in
+          if title == DVGapAdvisory.notificationTitle {
+            await heldGapAlert.hold()
+          } else {
+            precondition(title == "Tape job stopped")
+            await terminalStopAlert.hold()
+          }
+        })
+      job.notifyWhenFinished = true
+      job.gapNotificationThreshold = .minutes1
+
+      bridge.scriptedPlayStep = { step in
+        switch step {
+        case 1:
+          live.captureStatus.observeTransport(response: play, routeIdentity: bridge.route.routeIdentityString, atUptimeNanoseconds: clock.now)
+          live.recordSyntheticBatch(completeDVFrames: 15, counters: .init(dvPayloadRecords: 3_750), atUptimeNanoseconds: clock.now)
+          return play
+        default:
+          return play
+        }
+      }
+
+      job.start(model: model, live: live, destination: parent)
+      let deadline = ContinuousClock.now.advanced(by: .seconds(10))
+      var requestedStop = false
+      while job.active && ContinuousClock.now < deadline {
+        if !requestedStop && heldGapAlert.pending {
+          precondition(job.gapAdvisory != nil)
+          job.requestStop()
+          requestedStop = true
+          precondition(job.gapAdvisory == nil, "STOP must immediately clear gapAdvisory")
+        }
+        try await Task.sleep(for: .milliseconds(4))
+      }
+      precondition(requestedStop && !job.active && !model.wholeTapeActive,
+        "Suspended gap alert must never delay STOP or job cleanup")
+      let gapCancelled = await heldGapAlert.release()
+      precondition(gapCancelled, "STOP must cancel pending gap notification immediately")
+      while !terminalStopAlert.pending && ContinuousClock.now < deadline {
+        try await Task.sleep(for: .milliseconds(4))
+      }
+      let stopNoticeCancelled = await terminalStopAlert.release()
+      precondition(!stopNoticeCancelled, "Gap cancellation must never replace or cancel Tape job stopped notice")
+      precondition(bridge.commands == [.rewind, .play, .stop])
+      print("OFFLINE_GAP_STOP_WINS_PASS")
+    }
+
+    // 3d. Delayed permission resolving true while gap is STILL active delivers once,
+    //     and delayed permission resolving true AFTER simultaneous STOP never delivers a gap alert.
+    do {
+      let (parent, bridge, model, live) = try makeHarness()
+      let clock = SyntheticPlayClock(bridge: bridge, live: live) { step, current in
+        step <= 18 ? UInt64(step) * 4 * oneSecond : current + 2 * oneSecond
+      }
+      let heldPermission = HeldNotification()
+      var delivered: [(String, String)] = []
+      var releaseWhileActive = false
+      var released = false
+      let job = WholeTapeCaptureModel(
+        sampleInterval: .milliseconds(4),
+        uptimeNanoseconds: { clock.sample(bridge: bridge) },
+        notificationAuthorizationOverride: {
+          await heldPermission.hold()
+          return true
+        },
+        notificationDeliveryOverride: { title, body in delivered.append((title, body)) })
+      job.notifyWhenFinished = false
+      job.gapNotificationThreshold = .minutes1
+
+      bridge.scriptedPlayStep = { step in
+        switch step {
+        case 1:
+          live.captureStatus.observeTransport(response: play, routeIdentity: bridge.route.routeIdentityString, atUptimeNanoseconds: clock.now)
+          live.recordSyntheticBatch(completeDVFrames: 20, counters: .init(dvPayloadRecords: 5_000), atUptimeNanoseconds: clock.now)
+          return play
+        case 2...16:
+          return play
+        case 17:
+          // Gap crossed threshold at step 16 and is STILL active; release permission now.
+          releaseWhileActive = true
+          return play
+        case 18:
+          return play
+        default:
+          return stop
+        }
+      }
+
+      job.start(model: model, live: live, destination: parent)
+      let deadline = ContinuousClock.now.advanced(by: .seconds(10))
+      while job.active && ContinuousClock.now < deadline {
+        if releaseWhileActive && !released && heldPermission.pending {
+          released = true
+          precondition(job.gapAdvisory != nil)
+          let cancelled = await heldPermission.release()
+          precondition(!cancelled)
+        }
+        try await Task.sleep(for: .milliseconds(4))
+      }
+      try await Task.sleep(for: .milliseconds(30))
+      precondition(!job.active && released && delivered.count == 1)
+      print("OFFLINE_GAP_DELAYED_PERMISSION_STILL_ACTIVE_PASS")
+    }
+
+    do {
+      let (parent, bridge, model, live) = try makeHarness()
+      let clock = SyntheticPlayClock(bridge: bridge, live: live) { step, _ in
+        UInt64(step) * 4 * oneSecond
+      }
+      let heldPermission = HeldNotification()
+      var delivered: [(String, String)] = []
+      let job = WholeTapeCaptureModel(
+        sampleInterval: .milliseconds(4),
+        uptimeNanoseconds: { clock.sample(bridge: bridge) },
+        notificationAuthorizationOverride: {
+          await heldPermission.hold()
+          return true
+        },
+        notificationDeliveryOverride: { title, body in delivered.append((title, body)) })
+      job.notifyWhenFinished = false
+      job.gapNotificationThreshold = .minutes1
+
+      bridge.scriptedPlayStep = { step in
+        switch step {
+        case 1:
+          live.captureStatus.observeTransport(response: play, routeIdentity: bridge.route.routeIdentityString, atUptimeNanoseconds: clock.now)
+          live.recordSyntheticBatch(completeDVFrames: 15, counters: .init(dvPayloadRecords: 3_750), atUptimeNanoseconds: clock.now)
+          return play
+        default:
+          return play
+        }
+      }
+
+      job.start(model: model, live: live, destination: parent)
+      let deadline = ContinuousClock.now.advanced(by: .seconds(10))
+      var requestedStop = false
+      while job.active && ContinuousClock.now < deadline {
+        if !requestedStop && job.gapAdvisory != nil && heldPermission.pending {
+          job.requestStop()
+          requestedStop = true
+          precondition(job.gapAdvisory == nil)
+        }
+        try await Task.sleep(for: .milliseconds(4))
+      }
+      precondition(requestedStop && !job.active && !model.wholeTapeActive,
+        "STOP and cleanup must never wait on pending notification permission")
+      let permissionCancelled = await heldPermission.release()
+      precondition(permissionCancelled)
+      try await Task.sleep(for: .milliseconds(30))
+      precondition(delivered.isEmpty, "Delayed permission resolving after STOP must never send a gap alert")
+      precondition(bridge.commands == [.rewind, .play, .stop])
+      print("OFFLINE_GAP_DELAYED_PERMISSION_STOP_WINS_PASS")
+    }
   }
 
   @MainActor static func simulatedSlow() async throws {

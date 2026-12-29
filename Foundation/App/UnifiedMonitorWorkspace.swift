@@ -369,6 +369,29 @@ private struct LiveCaptureStatusDisplay: View {
   }
 }
 
+private struct WholeTapeGapAdvisoryBanner: View {
+  let message: String
+
+  var body: some View {
+    HStack(spacing: 7) {
+      Image(systemName: "bell.badge.waveform")
+        .foregroundStyle(.orange)
+        .accessibilityHidden(true)
+      Text(message)
+        .font(.caption.monospacedDigit().weight(.medium))
+        .foregroundStyle(.orange)
+        .textSelection(.enabled)
+    }
+    .frame(maxWidth: .infinity, alignment: .leading)
+    .padding(.horizontal, 10)
+    .padding(.vertical, 7)
+    .background(Color.orange.opacity(0.12), in: RoundedRectangle(cornerRadius: 8))
+    .accessibilityElement(children: .combine)
+    .accessibilityIdentifier("whole-tape-gap-advisory")
+    .help("Optional DV gap advisory. Capture continues until the deck stops or you press Stop.")
+  }
+}
+
 private struct LivePictureSurface: View {
   @ObservedObject var preview: LiveDVPreview
   var body: some View {
@@ -1119,6 +1142,9 @@ struct UnifiedMonitorWorkspace: View {
         if live.active {
           LiveCaptureStatusDisplay(statusMonitor: live.captureStatus)
         }
+        if wholeTape.active, let advisory = wholeTape.gapAdvisory {
+          WholeTapeGapAdvisoryBanner(message: advisory)
+        }
         CaptureStartAdmissionNotice(live: live)
         if wholeTape.active {
           VStack(alignment: .leading, spacing: 8) {
@@ -1214,7 +1240,16 @@ struct UnifiedMonitorWorkspace: View {
       VStack(alignment: .leading, spacing: 8) {
         Text(wholeTape.status).foregroundStyle(wholeTape.needsAttention ? .orange : .primary)
         if !wholeTape.active {
-          Toggle("Notify on this Mac when finished or attention is needed", isOn: $wholeTape.notifyWhenFinished)
+          ViewThatFits(in: .horizontal) {
+            HStack(alignment: .center, spacing: 16) {
+              Toggle("Notify on this Mac when finished or attention is needed", isOn: $wholeTape.notifyWhenFinished)
+              wholeTapeGapThresholdPicker
+            }
+            VStack(alignment: .leading, spacing: 6) {
+              Toggle("Notify on this Mac when finished or attention is needed", isOn: $wholeTape.notifyWhenFinished)
+              wholeTapeGapThresholdPicker
+            }
+          }
         }
         if !wholeTape.notificationStatus.isEmpty { Text(wholeTape.notificationStatus).foregroundStyle(.secondary) }
         if let url = wholeTape.evidenceURL {
@@ -1287,6 +1322,18 @@ struct UnifiedMonitorWorkspace: View {
         }
       }.font(.caption).frame(maxWidth: .infinity, alignment: .leading).padding(.vertical, 6)
     }
+  }
+
+  private var wholeTapeGapThresholdPicker: some View {
+    Picker("Notify on this Mac after a DV gap of …", selection: $wholeTape.gapNotificationThreshold) {
+      ForEach(DVGapNotificationThreshold.allCases) { threshold in
+        Text(threshold.displayTitle).tag(threshold)
+      }
+    }
+    .pickerStyle(.menu)
+    .fixedSize()
+    .accessibilityIdentifier("whole-tape-gap-notification-threshold")
+    .help("Optional DV gap advisory during confirmed PLAY in Automated Whole Tape Capture. Resets to Off on launch and never stops the deck automatically.")
   }
 
   private func chooseWholeTapeDestination() {

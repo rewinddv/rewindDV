@@ -37,3 +37,52 @@ private func nonzeroSlice(_ bytes: Data) -> Data {
   _ = assembler.consumePreservedPacket(nonzeroSlice(Data([0])), transferStatus: 0x11, expectedSourceNode: 7)
   #expect(assembler.rejectedPackets == 1)
 }
+
+@Test func assemblerTracksUncompletedDVPayloadEvenWhenLossCountersStayFlat() {
+  let frame = ingestFrame(pal: false)
+  let packets = ingestPackets(frame)
+  var assembler = DVDIFPacketAssembler()
+
+  // Complete frame 1 cleanly.
+  var completed: [Data] = []
+  for packet in packets {
+    completed += assembler.consumePreservedPacket(packet, transferStatus: 0x11, expectedSourceNode: 7)
+  }
+  #expect(completed.count == 1)
+  #expect(!assembler.hasPartialFrame)
+  #expect(!assembler.hasUncompletedPayloadSinceLastFrame)
+  #expect(assembler.incompleteFrames == 0 && assembler.discontinuities == 0 && assembler.rejectedPackets == 0)
+
+  // Empty 16-byte CIP heartbeat packet after a completed frame does not mark partial DV payload.
+  var emptyCIP = packets[0].prefix(16)
+  emptyCIP[11] = UInt8(truncatingIfNeeded: packets.count)
+  _ = assembler.consumePreservedPacket(Data(emptyCIP), transferStatus: 0x11, expectedSourceNode: 7)
+  #expect(!assembler.hasPartialFrame)
+  #expect(!assembler.hasUncompletedPayloadSinceLastFrame)
+
+  // Orphaned mid-frame DV payload packet (no 0,0,0 header) leaves seen empty and
+  // all loss counters flat, yet marks hasUncompletedPayloadSinceLastFrame.
+  var orphan = packets[1]
+  orphan[11] = UInt8(truncatingIfNeeded: packets.count)
+  _ = assembler.consumePreservedPacket(orphan, transferStatus: 0x11, expectedSourceNode: 7)
+  #expect(!assembler.hasPartialFrame)
+  #expect(assembler.hasUncompletedPayloadSinceLastFrame)
+  #expect(assembler.incompleteFrames == 0 && assembler.discontinuities == 0 && assembler.rejectedPackets == 0)
+
+  // Starting a partial frame (0,0,0 header without completing) marks both flags with flat loss counters.
+  var firstOfNext = packets[0]
+  firstOfNext[11] = UInt8(truncatingIfNeeded: packets.count + 1)
+  _ = assembler.consumePreservedPacket(firstOfNext, transferStatus: 0x11, expectedSourceNode: 7)
+  #expect(assembler.hasPartialFrame)
+  #expect(assembler.hasUncompletedPayloadSinceLastFrame)
+  #expect(assembler.incompleteFrames == 0 && assembler.discontinuities == 0 && assembler.rejectedPackets == 0)
+
+  // Completing the remaining packets of that frame cleanly clears both flags.
+  for (offset, var packet) in packets.dropFirst().enumerated() {
+    packet[11] = UInt8(truncatingIfNeeded: packets.count + 2 + offset)
+    completed += assembler.consumePreservedPacket(packet, transferStatus: 0x11, expectedSourceNode: 7)
+  }
+  #expect(completed.count == 2)
+  #expect(!assembler.hasPartialFrame)
+  #expect(!assembler.hasUncompletedPayloadSinceLastFrame)
+}
