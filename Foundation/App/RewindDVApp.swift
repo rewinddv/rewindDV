@@ -125,7 +125,11 @@ final class RewindDVModel: ObservableObject {
       let report = try await bridge.inspectDevice(deck, expectedRoute: route,
         passiveTransport: true, timecodeOnly: true, rapidIdleObservation: rapidWinding)
       guard selectedRoute == route, selectedDeck?.id == deck.id else { return }
-      if report.controlLockedOut { controlLockedOut = true }
+      if report.controlLockedOut {
+        controlLockedOut = true
+        headline = "Deck timecode inspection locked out"
+        detail = report.completion
+      }
       guard !report.controlLockedOut, report.route == route,
         let response = report.validatedDeckTimecode else {
         deckTimecodeDisabled = true
@@ -141,12 +145,17 @@ final class RewindDVModel: ObservableObject {
       // No optional retries; a new connection permits a new qualification.
       deckTimecodeDisabled = true; deckTimecode.unavailable(error.localizedDescription)
       deckTimecodeBudgetFailed = PassiveObservationRecoveryGate.isBudgetFailure(error.localizedDescription)
-      if case DriverBridgeError.permanentSessionLockout = error { controlLockedOut = true }
+      if (error as? DriverBridgeError)?.locksControlSession == true {
+        controlLockedOut = true
+        headline = "Deck timecode inspection locked out"
+        detail = error.localizedDescription
+      }
     }
   }
   // Receipt churn during winding must not invalidate the entire workspace.
   private(set) var windEvidenceURL: URL?
 
+  var driverQuarantineConfirmed: Bool { bridge.driverQuarantineConfirmed }
   var requiresSupervisedStop: Bool {
     controlReport?.requiresSupervisedStop == true && stoppedWindReceipt != controlReport?.receiptURL
   }
@@ -157,10 +166,21 @@ final class RewindDVModel: ObservableObject {
     wholeTapeActive = true
     return true
   }
-  func releaseWholeTapeOwnership() { wholeTapeActive = false }
+  func releaseWholeTapeOwnership() {
+    wholeTapeActive = false
+    if bridge.controlSessionLockedOut && !controlLockedOut {
+      controlLockedOut = true
+      headline = "Automated tape capture locked out"
+      detail = DriverBridgeError.permanentSessionLockout.localizedDescription
+    }
+  }
   func wholeTapeControlCompleted(_ report: ControlAttemptReport) {
     controlReport = report; stoppedWindReceipt = nil
-    if report.disposition == .uncertainLockedOut { controlLockedOut = true }
+    if report.disposition == .uncertainLockedOut {
+      controlLockedOut = true
+      headline = "Control locked out"
+      detail = report.message
+    }
   }
   func wholeTapeStopObserved() { stoppedWindReceipt = controlReport?.receiptURL }
 
@@ -303,7 +323,12 @@ final class RewindDVModel: ObservableObject {
       _ = report // receipt remains preserved by the inspector flight
     }, idle: { [weak self, weak live] report in
       guard let self, let live else { return }
-      if report.controlLockedOut { self.controlLockedOut = true }
+      if report.controlLockedOut {
+        self.controlLockedOut = true
+        self.headline = "Passive transport observation locked out"
+        self.detail = report.completion
+        self.handshakeFeedback = "Passive transport observation stopped: \(report.completion)"
+      }
       if self.monitorSource == .deck, self.selectedDeck?.id == deck.id,
         self.selectedRoute == route, !report.controlLockedOut, report.transportFailure == nil {
         live.observeTransportReport(report.validatedTransportState, route: route)
@@ -314,7 +339,11 @@ final class RewindDVModel: ObservableObject {
     }, failed: { [weak self, weak live] reason in
       guard let self else { return }
       live?.invalidateTransportStatus()
-      if self.bridge.controlSessionLockedOut { self.controlLockedOut = true }
+      if self.bridge.controlSessionLockedOut {
+        self.controlLockedOut = true
+        self.headline = "Passive transport observation locked out"
+        self.detail = reason
+      }
       let storage = PassiveObservationRecoveryGate.isBudgetFailure(reason)
       self.passiveRecovery.failed(on: route, storageBudget: storage)
       self.handshakeFeedback = "Passive transport observation paused: \(reason). No automatic retry. Raw reception, if active, continues; use explicit GUI STOP or physical STOP and Finish receiving. "
@@ -365,14 +394,22 @@ final class RewindDVModel: ObservableObject {
         let result = try await bridge.probeTransportCapabilities(deck,slowInventory:inventory) { [weak self] in
           await MainActor.run { self?.slowCancelled != false || self?.selectedRoute != route }
         }
-        if result.lockedOut { controlLockedOut = true }
+        if result.lockedOut {
+          controlLockedOut = true
+          headline = "Slow-mode capability inspection locked out"
+          detail = result.completion
+        }
         slowHistory.record(result); slowHistory.save()
         guard selectedRoute == route, !slowCancelled else {
           slowMessage = "Inquiry cancelled or connection changed. Check again while stopped."; return
         }
         slowReport = result; slowMessage = result.completion
       } catch {
-        if case DriverBridgeError.permanentSessionLockout = error { controlLockedOut = true }
+        if (error as? DriverBridgeError)?.locksControlSession == true {
+          controlLockedOut = true
+          headline = "Slow-mode capability inspection locked out"
+          detail = error.localizedDescription
+        }
         slowMessage = error.localizedDescription
       }
     }
@@ -398,8 +435,19 @@ final class RewindDVModel: ObservableObject {
         await pauseExternalTransportObservation()
         let report = try await bridge.probeTransportCapabilities(deck)
         capabilityReport = report
-        if report.lockedOut { controlLockedOut = true }
-      } catch { capabilityError = error.localizedDescription }
+        if report.lockedOut {
+          controlLockedOut = true
+          headline = "Capability inspection locked out"
+          detail = report.completion
+        }
+      } catch {
+        if (error as? DriverBridgeError)?.locksControlSession == true {
+          controlLockedOut = true
+          headline = "Capability inspection locked out"
+          detail = error.localizedDescription
+        }
+        capabilityError = error.localizedDescription
+      }
     }
   }
 
@@ -414,8 +462,19 @@ final class RewindDVModel: ObservableObject {
         let report = try await bridge.inspectDevice(deck, tapeStateOnly: tapeStateOnly)
         inspectionReport = report
         if !tapeStateOnly { slowInventory = report; slowReport = nil }
-        if report.controlLockedOut { controlLockedOut = true }
-      } catch { inspectionError = error.localizedDescription }
+        if report.controlLockedOut {
+          controlLockedOut = true
+          headline = "Device inspection locked out"
+          detail = report.completion
+        }
+      } catch {
+        if (error as? DriverBridgeError)?.locksControlSession == true {
+          controlLockedOut = true
+          headline = "Device inspection locked out"
+          detail = error.localizedDescription
+        }
+        inspectionError = error.localizedDescription
+      }
     }
   }
 
@@ -480,7 +539,7 @@ final class RewindDVModel: ObservableObject {
         observedDriverAttachment = Self.driverAttachment(
           for: error,
           requiredBuild: DriverBuildRequirement.bundled?.build)
-        if case DriverBridgeError.permanentSessionLockout = error { controlLockedOut = true }
+        if (error as? DriverBridgeError)?.locksControlSession == true { controlLockedOut = true }
         guard driverSnapshot != nil || !refreshFailed || refreshFeedback != error.localizedDescription else { return }
         driverSnapshot = nil
         selectedDeckID = nil
@@ -529,7 +588,8 @@ final class RewindDVModel: ObservableObject {
     case .offlineDistribution, .requiredDriverIdentityUnavailable, .serviceEnumerationFailed,
       .registryIdentityMismatch,
       .openFailed, .callFailed, .malformedReply, .deckNotFresh, .operatorArmRequired,
-      .commandAlreadyInFlight, .permanentSessionLockout, .receiptUnavailable:
+      .commandAlreadyInFlight, .permanentSessionLockout, .driverReceiveQuarantined,
+      .receiptUnavailable:
       return driverAttachment(for: nil as DriverBuildAssessment?, requiredBuild: requiredBuild)
     }
   }
@@ -602,7 +662,9 @@ final class RewindDVModel: ObservableObject {
       if inventory.controlLockedOut {
         controlLockedOut = true
         inspectionReport = inventory
-        handshakeFeedback = "Device inspection stopped; see Diagnostics before continuing."
+        headline = "Device inspection locked out"
+        detail = inventory.completion
+        handshakeFeedback = "Device inspection stopped: \(inventory.completion)"
         return
       }
       guard try await handshakeRouteStillCurrent(route) else { return }
@@ -612,7 +674,9 @@ final class RewindDVModel: ObservableObject {
       if capabilities.lockedOut {
         controlLockedOut = true
         capabilityReport = capabilities
-        handshakeFeedback = "Capability inspection stopped; see Diagnostics before continuing."
+        headline = "Capability inspection locked out"
+        detail = capabilities.completion
+        handshakeFeedback = "Capability inspection stopped: \(capabilities.completion)"
         return
       }
       guard try await handshakeRouteStillCurrent(route), capabilities.route == route else { return }
@@ -624,7 +688,11 @@ final class RewindDVModel: ObservableObject {
       // never cause automatic tape commands, repeated polling or a fabricated capability.
       handshakeFeedback = "Device handshake incomplete: \(error.localizedDescription). See Device Inspector."
       Self.readinessLog.error("handshake_failed reason=\(error.localizedDescription, privacy: .public)")
-      if case DriverBridgeError.permanentSessionLockout = error { controlLockedOut = true }
+      if (error as? DriverBridgeError)?.locksControlSession == true {
+        controlLockedOut = true
+        headline = "Device handshake locked out"
+        detail = error.localizedDescription
+      }
     }
   }
 
@@ -704,7 +772,7 @@ final class RewindDVModel: ObservableObject {
       } catch {
         headline = "Control request failed"
         detail = error.localizedDescription
-        if case DriverBridgeError.permanentSessionLockout = error {
+        if (error as? DriverBridgeError)?.locksControlSession == true {
           controlLockedOut = true
         }
       }
@@ -722,6 +790,14 @@ final class RewindDVModel: ObservableObject {
     }, update: { [weak self] report, stopped in
       guard let self, self.controlReport?.receiptURL == controlReceipt else { return }
       self.windEvidenceURL = report.receiptURL
+      if report.controlLockedOut {
+        self.controlLockedOut = true
+        self.headline = "Wind status observation locked out"
+        self.detail = report.completion
+        self.windStatus = "Transport observation locked out: \(report.completion)"
+        self.windObservationActive = false
+        return
+      }
       await self.sampleDeckTimecode(deck: deck, route: route,
         transport: report.validatedTransportState, receiving: false, stopping: self.isBusy,
         rapidWinding: true)
@@ -734,6 +810,11 @@ final class RewindDVModel: ObservableObject {
       }
     }, failed: { [weak self] reason in
       guard let self, self.controlReport?.receiptURL == controlReceipt else { return }
+      if self.bridge.controlSessionLockedOut {
+        self.controlLockedOut = true
+        self.headline = "Wind status observation locked out"
+        self.detail = reason
+      }
       self.windStatus = "Transport observation ended: \(reason). Stop remains unverified; use STOP, or physical STOP if needed."
       self.windObservationActive = false
     })
@@ -1143,6 +1224,7 @@ struct RewindDVApp: App {
             "receiveStartRejection": live.startRejection?.json ?? "none",
             "receiveSessionAcquired": String(live.hasReceiveSession),
             "waitingForAdmission": String(live.waitingForAdmission),
+            "driverQuarantineConfirmed": String(model.driverQuarantineConfirmed),
             "audioInputInterruptions": String(live.preview.audio.inputInterruptions),
             "audioRendererFailures": String(live.preview.audio.rendererFailureFrames),
           ]
@@ -1477,12 +1559,38 @@ private struct DiagnosticsPage: View {
           Text("In System Settings, open General → Login Items & Extensions → rewindDV. Enable the driver extension and complete the macOS approval prompt.")
             .font(.callout).foregroundStyle(.secondary).textSelection(.enabled)
         }
+        let readiness = DriverReadinessBanner.evaluate(
+          refreshFailed: model.refreshFailed,
+          controlLockedOut: model.controlLockedOut || model.bridge.controlSessionLockedOut,
+          receiveLockedOut: live.lockedOut,
+          driverQuarantineConfirmed: model.driverQuarantineConfirmed,
+          tapeMotionUncertain: model.requiresSupervisedStop
+            || live.awaitingTapeStop
+            || live.receiverFailedWithoutTapeStopProof
+            || model.controlLockedOut,
+          refreshFeedback: model.refreshFeedback,
+          handshakeFeedback: model.handshakeFeedback,
+          controlDetail: model.controlLockedOut ? model.detail : nil,
+          receiveDetail: live.detail)
         ArchiveSection("Driver readiness") {
-          Label(model.refreshFailed ? "Driver not ready" : "Driver readiness",
-            systemImage: model.refreshFailed ? "exclamationmark.triangle" : "info.circle")
-            .foregroundStyle(model.refreshFailed ? Color.orange : Color.secondary)
+          Label(readiness.title, systemImage: readiness.symbol)
+            .foregroundStyle(readinessColor(readiness.severity))
           Text(model.refreshFeedback).textSelection(.enabled)
           Text(model.handshakeFeedback).font(.callout).foregroundStyle(.secondary)
+            .textSelection(.enabled)
+          ForEach(readiness.sessionDetails, id: \.self) { detailLine in
+            Text(detailLine)
+              .font(.callout)
+              .foregroundStyle(.secondary)
+              .textSelection(.enabled)
+          }
+          if let guidance = readiness.sessionGuidance {
+            Text(guidance)
+              .font(.callout)
+              .foregroundStyle(readiness.severity == .critical ? Color.red : Color.orange)
+              .textSelection(.enabled)
+              .accessibilityIdentifier("driver-readiness-guidance")
+          }
           Text("Activation: \(installer.state.title). Activation approval does not prove that the new driver is attached.")
             .font(.caption).foregroundStyle(.secondary)
         }
@@ -1557,6 +1665,14 @@ private struct DiagnosticsPage: View {
     }
     .background(Color(nsColor: .windowBackgroundColor))
     .accessibilityIdentifier("diagnostics-page")
+  }
+
+  private func readinessColor(_ severity: DriverReadinessBanner.Severity) -> Color {
+    switch severity {
+    case .normal: .secondary
+    case .warning: .orange
+    case .critical: .red
+    }
   }
 }
 

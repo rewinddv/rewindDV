@@ -11,7 +11,11 @@ struct WindStopEvidenceGate {
 
   mutating func observe(_ report: DeviceInspectionReport) throws -> Bool {
     if let failure = report.transportFailure { throw ControlWireError.invalid(failure) }
-    guard !report.controlLockedOut, report.route == route,
+    if report.controlLockedOut {
+      throw ControlWireError.invalid(
+        report.completion.isEmpty ? "Wind status query locked out control" : report.completion)
+    }
+    guard report.route == route,
       report.receiptIdentity != previousReceipt else {
       throw ControlWireError.invalid("Wind status unavailable, repeated or from a changed route")
     }
@@ -102,7 +106,11 @@ struct ForwardPlayEvidenceGate {
 
   mutating func observe(_ report: DeviceInspectionReport) throws -> Bool {
     if let failure = report.transportFailure { throw ControlWireError.invalid(failure) }
-    guard !report.controlLockedOut, report.route == route,
+    if report.controlLockedOut {
+      throw ControlWireError.invalid(
+        report.completion.isEmpty ? "PLAY status query locked out control" : report.completion)
+    }
+    guard report.route == route,
       report.receiptURL != previousReceipt else {
       throw ControlWireError.invalid("PLAY status unavailable, repeated or from a changed route")
     }
@@ -199,7 +207,11 @@ struct ExternalDeckTransportGate {
 
   mutating func observe(_ report: DeviceInspectionReport) throws -> ExternalDeckTransportEvent? {
     if let failure = report.transportFailure { throw ControlWireError.invalid(failure) }
-    guard !report.controlLockedOut, report.route == route,
+    if report.controlLockedOut {
+      throw ControlWireError.invalid(
+        report.completion.isEmpty ? "Transport status query locked out control" : report.completion)
+    }
+    guard report.route == route,
       report.receiptIdentity != previousReceipt else {
       throw ControlWireError.invalid("Transport status unavailable, repeated or from a changed route")
     }

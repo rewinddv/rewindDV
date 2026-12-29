@@ -326,3 +326,44 @@ private actor ExternalTransportFixture {
   #expect(completed && optionalReads == 1)
   #expect(await fixture.calls == 1)
 }
+
+@Test func lockedOutTransportReportsPreserveCompletionReasonAcrossAllGates() throws {
+  let route = try windRoute()
+  let busyReason = "Inventory incomplete: \(DriverCallGuidance.callFailureMessage(selector: 73, status: DriverCallGuidance.busyStatus)) No retry or fallback was sent."
+  let lockedReport = DeviceInspectionReport(
+    deck: .init(guid: route.guid, generation: route.generation, node: route.node, state: 1, vendor: "Offline", model: "Fixture"),
+    observedAt: Date(),
+    receiptURL: URL(fileURLWithPath: "/offline/\(UUID().uuidString)"),
+    entries: [],
+    completion: busyReason,
+    controlLockedOut: true,
+    route: route,
+    validatedTransportState: nil)
+
+  var wind = WindStopEvidenceGate(route: route)
+  do {
+    _ = try wind.observe(lockedReport)
+    Issue.record("Expected WindStopEvidenceGate to reject locked-out report")
+  } catch {
+    #expect(error.localizedDescription.contains("0xE00002D5"))
+    #expect(!error.localizedDescription.lowercased().contains("quarantin"))
+  }
+
+  var forward = ForwardPlayEvidenceGate(route: route)
+  do {
+    _ = try forward.observe(lockedReport)
+    Issue.record("Expected ForwardPlayEvidenceGate to reject locked-out report")
+  } catch {
+    #expect(error.localizedDescription.contains("0xE00002D5"))
+    #expect(!error.localizedDescription.lowercased().contains("quarantin"))
+  }
+
+  var external = ExternalDeckTransportGate(route: route)
+  do {
+    _ = try external.observe(lockedReport)
+    Issue.record("Expected ExternalDeckTransportGate to reject locked-out report")
+  } catch {
+    #expect(error.localizedDescription.contains("0xE00002D5"))
+    #expect(!error.localizedDescription.lowercased().contains("quarantin"))
+  }
+}
