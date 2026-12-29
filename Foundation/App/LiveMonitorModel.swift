@@ -216,7 +216,8 @@ struct LiveReceiveBatch: Sendable {
     route: FoundationRoute,
     atUptimeNanoseconds instant: UInt64 = DispatchTime.now().uptimeNanoseconds
   ) {
-    captureStatus.update(atUptimeNanoseconds: instant) {
+    // Evaluate freshness now, preserving the original poll time in state.
+    captureStatus.update {
       $0.observeTransport(
         response: response,
         routeIdentity: route.routeIdentityString,

@@ -269,6 +269,7 @@ private actor WholeTapeEvidence {
   @Published private(set) var notificationStatus = ""
   @Published var notifyWhenFinished = true
   private var task: Task<Void, Never>?
+  private var pendingNotification: Task<Void, Never>?
   @Published private(set) var stopRequested = false
   private var stopRequestedUptime: UInt64?
   @Published private(set) var finalizing = false
@@ -311,12 +312,14 @@ private actor WholeTapeEvidence {
     guard canRequestStop else { return }
     slowIntent?.revoke()
     stopRequested = true
+    pendingNotification?.cancel()
     stopRequestedUptime = DispatchTime.now().uptimeNanoseconds
     status = "STOP requested — waiting for the current deck request, then confirming mechanical stop. Reception continues until stopped."
   }
   func finishAfterPhysicalStop() {
     guard canConfirmPhysicalStop else { return }
     slowIntent?.revoke(); physicalStopConfirmed = true; stopRequested = true
+    pendingNotification?.cancel()
   }
 
   func start(model: RewindDVModel, live: LiveMonitorModel, destination: URL, recovery: RecoveryRequest? = nil,
@@ -335,6 +338,8 @@ private actor WholeTapeEvidence {
     completedTrial = false; automaticStop = nil; slowTrial = trial; slowIntent = nil; speedSequence = .init(); slowOutcome = ""
     active = true; needsAttention = false; stopRequested = false; finalizing = false
     stopRequestedUptime = nil
+    pendingNotification?.cancel(); pendingNotification = nil
+    notificationStatus = ""
     physicalStopConfirmed = false; receiverPrepared = false; evidenceURL = nil
     destinationAccessRoot = destination
     resetRecoveryCount = 0; progressRecorded = false
@@ -351,7 +356,9 @@ private actor WholeTapeEvidence {
       let access = destination.startAccessingSecurityScopedResource()
       let activity = ProcessInfo.processInfo.beginActivity(options: [.userInitiated, .idleSystemSleepDisabled],
         reason: "Preserving a moving tape without interrupting FireWire reception")
+      var preparation: Task<Void, Never>?
       defer {
+        preparation?.cancel()
         recoveryDeadline?.cancel(); recoveryDeadline = nil
         if access { destination.stopAccessingSecurityScopedResource() }
         ProcessInfo.processInfo.endActivity(activity)
@@ -368,7 +375,7 @@ private actor WholeTapeEvidence {
         recorder = evidence; evidenceURL = evidence.directory
         // Notification consent is optional UI work. It must never delay deck
         // preflight, REWIND, receive preparation or PLAY.
-        Task { [weak self] in await self?.prepareNotification() }
+        preparation = Task { [weak self] in await self?.prepareNotification() }
         status = "Checking the selected deck without moving tape…"
         let preflight = try await model.bridge.inspectDevice(deck, tapeStateOnly: true, expectedRoute: route)
         let digest = try await save(preflight, to: evidence)
@@ -443,17 +450,18 @@ private actor WholeTapeEvidence {
           recoveryDeadline = Task { [weak self] in
             do {
               try await Task.sleep(for: .seconds(limit))
-              guard let self, self.active, !self.finalizing, self.recoveryStopped == nil else { return }
+              guard !Task.isCancelled, let self, self.active, !self.finalizing, self.recoveryStopped == nil else { return }
               if !self.stopRequested {
                 self.automaticStop = "Motion allowance reached"
                 self.recoveryBudgetStop = true; self.requestStop()
               }
               self.status = "Recovery pass limit reached. Requesting STOP once; raw reception continues through the stop tail."
               try await Task.sleep(for: .seconds(budget.stopAllowanceSeconds))
-              guard self.active, self.recoveryStopped == nil, !self.finalizing else { return }
+              guard !Task.isCancelled, self.active, self.recoveryStopped == nil,
+                !self.physicalStopConfirmed, !self.finalizing else { return }
               self.recoveryForcePhysicalStop = true; self.needsAttention = true
               self.status = "STOP allowance exceeded. Use physical STOP now, then Finish receiving. No command retry; receive remains armed."
-              await self.notify(title: "Recovery needs physical STOP", body: self.status)
+              self.notify(title: "Recovery needs physical STOP", body: self.status)
             } catch { /* Finished jobs cancel only their local deadline, never FCP. */ }
           }
         }
@@ -489,6 +497,7 @@ private actor WholeTapeEvidence {
         model.wholeTapeStopObserved()
         motionMayPersist = false
         recoveryStopped = ContinuousClock.now
+        pendingNotification?.cancel()
         finalizing = true
         try await evidence.record(.transportStopped, digest: endReceipt)
         try await evidence.record(recovery == nil ? .inferredEnd : .supervisedRecoveryEnd, digest: endReceipt)
@@ -505,7 +514,7 @@ private actor WholeTapeEvidence {
           try await evidence.record(.segmentedEnd, digest: proof)
           needsAttention = true
           status = try await evidence.summary().text
-          await notify(title: "Capture finished with interruptions — review required", body: status)
+          notify(title: "Capture finished with interruptions — review required", body: status)
           return
         }
         if let hdv = live.hdvVerification {
@@ -523,7 +532,7 @@ private actor WholeTapeEvidence {
           status = "HDV capture ended at an observed stop; original transport-stream bytes verified. "
             + (needsAttention ? "Transport warnings need review. " : "Review the transport-quality report. ")
             + "Tape boundaries are inferred, not absolute BOT/EOT proof. HDV hardware qualification is pending."
-          await notify(title: needsAttention ? "HDV capture finished — review needed" : "HDV capture finished", body: status)
+          notify(title: needsAttention ? "HDV capture finished — review needed" : "HDV capture finished", body: status)
         } else {
         guard !live.lockedOut, let result = live.verification,
           result.integritySHA256Verified, result.finalAcknowledgementConfirmed,
@@ -542,7 +551,7 @@ private actor WholeTapeEvidence {
           + "Start/end boundaries inferred from observed tape motion and stop, not absolute position proof. A physical STOP can look the same as reaching tape end."
         if result.completeDVFrames == 0 { status += " No complete DV frames arrived; no DV file was created. Inspect the deck/output configuration before concluding the tape was blank." }
         if recovery == nil {
-          await notify(title: needsAttention ? "Tape capture finished — review needed" : "Tape capture finished", body: status)
+          notify(title: needsAttention ? "Tape capture finished — review needed" : "Tape capture finished", body: status)
         } else {
           status = "Supervised recovery stopped naturally. No BOT/EOT or target coverage is inferred."
         }
@@ -566,12 +575,15 @@ private actor WholeTapeEvidence {
         } else {
           needsAttention = true
           status = "Needs attention: \(error.localizedDescription)"
-          await notify(title: "Tape capture needs attention", body: status)
           // An automation/status/journal problem must not discard ongoing raw
           // reception. Leave it running until an explicit operator finish/STOP.
-          if live.active || live.busy || motionMayPersist || model.requiresSupervisedStop {
+          let awaitingStop = live.active || live.busy || motionMayPersist || model.requiresSupervisedStop
+          if awaitingStop {
             finalizing = false
             status += " Raw receive stays armed if available. Use the red STOP button, or physical STOP then Finish receiving."
+          }
+          notify(title: "Tape capture needs attention", body: status)
+          if awaitingStop {
             while !stopRequested { try? await Task.sleep(for: .milliseconds(250)) }
             await stopJob(model: model, live: live, deck: deck, route: route, recorder: recorder)
           }
@@ -617,7 +629,7 @@ private actor WholeTapeEvidence {
           if let accountingFailure {
             status += " Job summary could not be persisted/verified: \(accountingFailure). Preserved capture evidence remains separate."
           }
-          await notify(title: "Recovery pass ended — review required", body: status)
+          notify(title: "Recovery pass ended — review required", body: status)
         } catch {
           needsAttention = true
           status = "Recovery attempt could not be closed durably: \(error.localizedDescription). Do not retry; inspect the plan and retained capture."
@@ -708,6 +720,9 @@ private actor WholeTapeEvidence {
       if receiving, !live.active || live.lockedOut {
         throw JobError.attention("Raw receiver ended unexpectedly; this is not end-of-tape proof. " + live.detail)
       }
+      // Bound display freshness by the start of the poll. Both the bridge
+      // and the journal can spend time persisting the STATUS receipt.
+      let pollStartedAt = DispatchTime.now().uptimeNanoseconds
       let report: DeviceInspectionReport
       do { report = try await model.bridge.inspectDevice(deck, transportOnly: true, expectedRoute: route) }
       catch {
@@ -732,7 +747,7 @@ private actor WholeTapeEvidence {
         live.observeTransportReport(
           report.validatedTransportState,
           route: route,
-          atUptimeNanoseconds: observedAt)
+          atUptimeNanoseconds: pollStartedAt)
       }
       let decision = gate.observe(response: report.validatedTransportState, route: gate.routeIdentity,
         receipt: report.receiptURL.path, uptimeNanoseconds: observedAt)
@@ -928,6 +943,7 @@ private actor WholeTapeEvidence {
         var stableStopReceipts: [String] = []
         while !physicalStopConfirmed {
           if recoveryForcePhysicalStop { throw JobError.attention("Recovery stop allowance exceeded") }
+          let pollStartedAt = DispatchTime.now().uptimeNanoseconds
           let observation = try await model.bridge.inspectDevice(deck, transportOnly: true, expectedRoute: route)
           var observationReceipt: String?
           if let recorder {
@@ -942,7 +958,7 @@ private actor WholeTapeEvidence {
           live.observeTransportReport(
             observation.validatedTransportState,
             route: route,
-            atUptimeNanoseconds: stopObservedAt)
+            atUptimeNanoseconds: pollStartedAt)
           let decision = stopped.observe(response: observation.validatedTransportState,
             route: "stop-confirmation", receipt: observation.receiptURL.path,
             uptimeNanoseconds: stopObservedAt)
@@ -955,6 +971,10 @@ private actor WholeTapeEvidence {
             live.markCaptureTransportStopped()
             live.confirmReceiverTapeStopped(on: route)
             model.wholeTapeStopObserved()
+            // A late STOP observation can arrive while the recovery deadline
+            // is asking for physical confirmation. Retire that prompt now.
+            recoveryDeadline?.cancel()
+            pendingNotification?.cancel()
             if let receipt = observationReceipt { stableStopReceipts.append(receipt) }
             if let recorder {
               do {
@@ -1042,7 +1062,7 @@ private actor WholeTapeEvidence {
     if let accountingFailure {
       status += " Job summary could not be persisted/verified: \(accountingFailure). Preserved capture evidence remains separate."
     }
-    await notify(title: "Tape job stopped", body: status)
+    notify(title: "Tape job stopped", body: status)
   }
 
   private func noteAccountingFailure(_ error: Error) {
@@ -1051,28 +1071,44 @@ private actor WholeTapeEvidence {
   }
 
   private func prepareNotification() async {
-    guard notifyWhenFinished else { return }
+    guard notifyWhenFinished, !Task.isCancelled else { return }
     if let notificationPreparationOverride {
       await notificationPreparationOverride()
       return
     }
     do {
       let allowed = try await UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound])
+      guard !Task.isCancelled else { return }
       notificationStatus = allowed ? "Mac notifications enabled" : "Notifications declined; completion remains visible here"
-    } catch { notificationStatus = "Notifications unavailable; capture is unaffected" }
+    } catch {
+      if !Task.isCancelled { notificationStatus = "Notifications unavailable; capture is unaffected" }
+    }
   }
-  private func notify(title: String, body: String) async {
+
+  // Neither STOP nor releasing the job owner may wait for the notification
+  // service. A newer alert, STOP, or a new run supersedes pending delivery.
+  private func notify(title: String, body: String) {
+    pendingNotification?.cancel()
     guard notifyWhenFinished else { return }
+    pendingNotification = Task { [weak self] in
+      await self?.deliverNotification(title: title, body: body)
+    }
+  }
+
+  private func deliverNotification(title: String, body: String) async {
+    guard !Task.isCancelled else { return }
     if let notificationDeliveryOverride {
       await notificationDeliveryOverride(title, body)
       return
     }
     let center = UNUserNotificationCenter.current()
-    guard await center.notificationSettings().authorizationStatus == .authorized else { return }
+    guard await center.notificationSettings().authorizationStatus == .authorized, !Task.isCancelled else { return }
     let content = UNMutableNotificationContent()
     content.title = title; content.body = body; content.sound = .default
     do { try await center.add(UNNotificationRequest(identifier: UUID().uuidString, content: content, trigger: nil)) }
-    catch { notificationStatus = "Notification delivery failed; see the job result here" }
+    catch {
+      if !Task.isCancelled { notificationStatus = "Notification delivery failed; see the job result here" }
+    }
   }
 }
 

@@ -46,6 +46,7 @@ struct ControlAttemptReport {
   var phase: DeckCommand?
   var phaseQueries = 0
   var statusPending = false
+  var lastStatusReturnedAt: UInt64 = 0
   var stableStops = 0
   var live: LiveMonitorModel?
   init(_ scenario: Scenario, route: FoundationRoute, parent: URL) {
@@ -77,7 +78,10 @@ struct ControlAttemptReport {
     transportOnly: Bool = false, expectedRoute: FoundationRoute? = nil) async throws -> DeviceInspectionReport {
     precondition(expectedRoute == route && !statusPending)
     statusPending = true
-    defer { statusPending = false }
+    defer {
+      lastStatusReturnedAt = DispatchTime.now().uptimeNanoseconds
+      statusPending = false
+    }
     try await Task.sleep(for: .milliseconds(20))
     phaseQueries += 1
     var response: [UInt8]? = [0x0c, 0x20, 0xc4, 0x60]
@@ -221,7 +225,15 @@ struct ControlAttemptReport {
   func prepareCaptureTransportPlay() {}
   func markCaptureTransportPlaying(atUptimeNanoseconds: UInt64? = nil) {}
   func confirmReceiverTapeStopped(on route: FoundationRoute) {}
-  func observeTransportReport(_ response: [UInt8]?, route: FoundationRoute, atUptimeNanoseconds: UInt64 = 0) {}
+  var lateReportCount = 0
+  var reportCount = 0
+  func observeTransportReport(_ response: [UInt8]?, route: FoundationRoute, atUptimeNanoseconds: UInt64 = 0) {
+    guard let bridge else { return }
+    reportCount += 1
+    if atUptimeNanoseconds == 0 || atUptimeNanoseconds > bridge.lastStatusReturnedAt {
+      lateReportCount += 1
+    }
+  }
   func invalidateTransportStatus(atUptimeNanoseconds: UInt64 = 0) {}
   func resetCaptureStatusForBusReset(atUptimeNanoseconds: UInt64 = 0) {}
   func markCaptureTransportStopped(atUptimeNanoseconds: UInt64? = nil) {
@@ -286,6 +298,29 @@ struct ControlAttemptReport {
   }
 }
 
+/// Simulate a system service which does not resume when its caller is cancelled.
+@MainActor private final class HeldNotification {
+  private var continuation: CheckedContinuation<Void, Never>?
+  private var completion: CheckedContinuation<Bool, Never>?
+  var pending: Bool { continuation != nil }
+
+  func hold() async {
+    precondition(!pending)
+    await withCheckedContinuation { continuation = $0 }
+    completion?.resume(returning: Task.isCancelled)
+    completion = nil
+  }
+
+  func release() async -> Bool {
+    precondition(pending)
+    return await withCheckedContinuation { result in
+      completion = result
+      continuation?.resume()
+      continuation = nil
+    }
+  }
+}
+
 @main struct WholeTapeOrchestrationRegression {
   @MainActor static func main() async throws {
     var priorVerification: DVIngestVerification?
@@ -311,22 +346,22 @@ struct ControlAttemptReport {
         precondition(priorVerification != nil)
         live.verification = priorVerification; live.flightURL = priorFlight
       }
-      // Hold notification preparation far beyond the entire synthetic job in
-      // one scenario. Transport/receive must still finish without waiting for
-      // optional notification authorization.
-      let holdNotification = scenario == .blankTape
-      let suspendedNotification: @MainActor @Sendable () async -> Void = {
-        _ = try? await Task.sleep(for: .seconds(60))
-      }
-      let notificationOverride: (@MainActor @Sendable () async -> Void)? =
-        holdNotification ? suspendedNotification : nil
-      let ignoredDelivery: @MainActor @Sendable (String, String) async -> Void = { _, _ in }
-      let deliveryOverride: (@MainActor @Sendable (String, String) async -> Void)? =
-        holdNotification ? ignoredDelivery : nil
+      let holdPreparation = scenario == .blankTape
+      let holdAttention = scenario == .stoppedBeforePlayObserved || scenario == .busResetUnsafe
+      let held = HeldNotification()
+      let terminal = HeldNotification()
       let job = WholeTapeCaptureModel(sampleInterval: .milliseconds(20),
-        notificationPreparationOverride: notificationOverride,
-        notificationDeliveryOverride: deliveryOverride)
-      job.notifyWhenFinished = holdNotification
+        notificationPreparationOverride: {
+          if holdPreparation { await held.hold() }
+        },
+        notificationDeliveryOverride: { title, _ in
+          if holdAttention && title == "Tape capture needs attention" {
+            await held.hold()
+          } else {
+            await terminal.hold()
+          }
+        })
+      job.notifyWhenFinished = holdPreparation || holdAttention
       precondition(!job.canRequestStop && !job.canConfirmPhysicalStop)
       job.requestStop(); job.finishAfterPhysicalStop()
       precondition(!job.stopRequested, "Idle cancellation must do nothing")
@@ -352,9 +387,21 @@ struct ControlAttemptReport {
       let deadline = ContinuousClock.now.advanced(by: .seconds(15))
       var requested = false
       while job.active && ContinuousClock.now < deadline {
+        if holdAttention && !requested && !held.pending {
+          try await Task.sleep(for: .milliseconds(2))
+          continue
+        }
+        if holdAttention && !requested {
+          precondition(job.status.contains("Use the red STOP button") && job.canRequestStop && job.canConfirmPhysicalStop,
+            "Show actionable STOP guidance while the alert is pending")
+        }
         if !requested && ((scenario == .busResetStopWaiting && bridge.reconnectQueries >= 1)
           || (scenario == .busResetUnsafe && job.status.contains("Reset recovery refused"))) {
           live.physicalStop = true; job.finishAfterPhysicalStop(); requested = true
+          if holdAttention {
+            let cancelled = await held.release()
+            precondition(cancelled, "Physical STOP must cancel the obsolete alert immediately")
+          }
         }
         if !requested && bridge.statusPending &&
           ((scenario == .preflightStop && bridge.phase == nil) ||
@@ -375,7 +422,23 @@ struct ControlAttemptReport {
         }
         try await Task.sleep(for: .milliseconds(2))
       }
+      if holdPreparation || holdAttention {
+        precondition(!job.active && !model.wholeTapeActive, "Notifications must not block STOP or job cleanup")
+        if holdPreparation || scenario == .stoppedBeforePlayObserved {
+          let cancelled = await held.release()
+          precondition(cancelled, "Obsolete notification work must be cancelled")
+        }
+        while !terminal.pending && ContinuousClock.now < deadline {
+          try await Task.sleep(for: .milliseconds(2))
+        }
+        let cancelled = await terminal.release()
+        precondition(!cancelled, "The final notification must survive job cleanup")
+      }
       precondition(!job.active, "Offline job hung: \(job.status)")
+      if scenario == .blankTape || scenario == .operatorStop {
+        precondition(live.reportCount > 0 && live.lateReportCount == 0,
+          "Saving receipts must not refresh the displayed transport observation")
+      }
       precondition(!live.active)
       let expectedCommands: [DeckCommand] = scenario == .preflightStop ? []
         : scenario == .uncorroboratedBOT || scenario == .rewindStop ? [.rewind,.stop]
